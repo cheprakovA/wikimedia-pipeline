@@ -23,7 +23,7 @@ with open(EVENTS_RAW_FILE, mode='a', encoding='utf-8') as fout:
         count = 0
 
         for line in response.iter_lines(decode_unicode=True):
-            if not line or not line.startswith("data:"):
+            if not line or not line.startswith('data:'):
                 continue
 
             event = json.loads(line[6:])

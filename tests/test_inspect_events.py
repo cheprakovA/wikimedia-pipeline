@@ -11,6 +11,7 @@ def test_inspect_events():
     assert result['duplicate_events'] == 1
     assert result['invalid_key_events'] == 2
 
+
 def test_missing_fields():
     result = inspect_events(Path('tests/fixtures/events.jsonl'))
 
@@ -21,3 +22,4 @@ def test_missing_fields():
     assert result['missing_counter']['wiki']['null'] == 0
     assert result['missing_counter']['wiki']['missing'] == 1
     assert result['missing_counter']['wiki']['empty'] == 0
+                           
