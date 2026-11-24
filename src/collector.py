@@ -8,6 +8,8 @@ import json
 
 from requests.exceptions import RequestException
 
+from src.config import MAX_EVENTS
+
 URL = 'https://stream.wikimedia.org/v2/stream/recentchange'
 
 SAMPLES_DIR = Path('data/raw')
@@ -38,7 +40,7 @@ def save_checkpoint(path: Path, event_id: str) -> None:
     tmp_path.replace(path)
 
 
-def collect_data(max_events=30):
+def collect_data(max_events: int = 30):
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = SAMPLES_DIR / fname
@@ -62,6 +64,9 @@ def collect_data(max_events=30):
                                   stream=True, 
                                   timeout=(5, 30)) as response:
 
+                    if response.status_code >= 400:
+                        logging.error(response.text)
+                    
                     response.raise_for_status()
 
                     for line in response.iter_lines(decode_unicode=True):                        

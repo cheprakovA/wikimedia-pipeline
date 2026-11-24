@@ -38,6 +38,9 @@ def test_mock_collector(tmp_path: Path):
     first_response = MagicMock()
     second_response = MagicMock()
 
+    first_response.status_code = 200
+    second_response.status_code = 200
+
     first_response.iter_lines.return_value = broken_stream()
     second_response.iter_lines.return_value = iter([
         'id: 7654', 
@@ -60,9 +63,10 @@ def test_mock_collector(tmp_path: Path):
             second_connection
         ]
 
-        with patch('src.collector.SAMPLES_DIR', tmp_path):
-            with patch('src.collector.time.sleep'):
-                collect_data(5)
+        with patch('src.collector.CHECKPOINTS_PATH', tmp_path / 'collector.json'):
+            with patch('src.collector.SAMPLES_DIR', tmp_path):
+                with patch('src.collector.time.sleep'):
+                    collect_data(5)
     
         assert mock_get.call_count == 2
 
@@ -76,6 +80,9 @@ def test_checkpoint(tmp_path: Path):
     
     first_response = MagicMock()
     second_response = MagicMock()
+
+    first_response.status_code = 200
+    second_response.status_code = 200
 
     first_response.iter_lines.return_value = stream()
     second_response.iter_lines.return_value = iter([

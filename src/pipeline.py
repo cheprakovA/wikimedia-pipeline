@@ -1,4 +1,6 @@
+import logging
 from pathlib import Path
+import time
 
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
@@ -7,6 +9,12 @@ from src.collector import collect_data
 from src.bronze_to_silver import run_pipeline as bronze_to_silver
 from src.silver_to_gold import run_pipeline as silver_to_gold
 from src.retention import cleanup_raw_files
+
+from src.config import (MAX_EVENTS, 
+                        SPARK_MASTER, 
+                        SPARK_DRIVER_MEMORY, 
+                        SPARK_SHUFFLE_PARTITIONS,
+                        RETENTION_DAYS)
 
 
 RAW_DATA_DIR = Path('data/raw')
@@ -18,13 +26,21 @@ SILVER_DATA_DIR.mkdir(parents=True, exist_ok=True)
 GOLD_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s %(levelname)s %(name)s %(message)s'
+)
+
+
 def run():
+    logging.info('entry point; spark-session creation')
+
     builder = (
         SparkSession.builder
             .appName('WikimediaPipeline')
-            .master('local[2]')
-            .config('spark.driver.memory', '1g')
-            .config('spark.sql.shuffle.partitions', '2')
+            .master(SPARK_MASTER)
+            .config('spark.driver.memory', SPARK_DRIVER_MEMORY)
+            .config('spark.sql.shuffle.partitions', SPARK_SHUFFLE_PARTITIONS)
             .config('spark.sql.session.timeZone', 'UTC')
             .config("spark.sql.extensions",
                     "io.delta.sql.DeltaSparkSessionExtension")
@@ -34,16 +50,42 @@ def run():
 
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
-    try:
-        collect_data()
+    logging.info('spark configured')
 
+    try:
+        logging.info(f'collecting {MAX_EVENTS} events from wiki api')
+
+        start = time.perf_counter()
+        collect_data(MAX_EVENTS)
+
+        logging.info(f'collected {MAX_EVENTS} events in '
+                     f'{time.perf_counter() - start:.2f} seconds; starting raw events processing')
+
+        start = time.perf_counter()
         bronze_to_silver(spark, RAW_DATA_DIR, SILVER_DATA_DIR)
 
+        logging.info(f'silver processing completed {SILVER_DATA_DIR} in '
+                     f'{time.perf_counter() - start:.2f} seconds; starting data marts calculation')
+
+        start = time.perf_counter()
         silver_to_gold(spark, SILVER_DATA_DIR, GOLD_DATA_DIR)
 
-        deleted_files = cleanup_raw_files(RAW_DATA_DIR)
+        logging.info(f'marts calculation completed to {GOLD_DATA_DIR} in '
+                     f'{time.perf_counter() - start:.2f} seconds; starting cleanup')
+
+        start = time.perf_counter()
+        deleted_files = cleanup_raw_files(RAW_DATA_DIR, RETENTION_DAYS)
+
+        logging.info(f'deleted {deleted_files} old files in '
+                     f'{time.perf_counter() - start:.2f} seconds')
+
+    except Exception:
+        logging.exception('pipeline failed')
+        raise
+
     finally:
         spark.stop()
+        logging.info('spark stopped')
 
 
 if __name__ == '__main__':
