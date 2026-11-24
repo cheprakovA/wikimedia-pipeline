@@ -1,8 +1,7 @@
 from delta import configure_spark_with_delta_pip
+from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 from pathlib import Path
-
-from pyspark.sql.functions import col, count
 
 from src.transformations import transform_bronze_to_silver
 
@@ -11,11 +10,19 @@ def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
     bronze_df = spark.read.json(str(input_path))
     silver_df = transform_bronze_to_silver(bronze_df)
 
-    silver_df.write \
-        .format('delta') \
-        .mode('overwrite') \
-        .save(str(output_path))
-
+    if DeltaTable.isDeltaTable(spark, str(output_path)):
+        delta_table = DeltaTable.forPath(spark, str(output_path))
+        delta_table.alias('old_data') \
+            .merge(
+                silver_df.alias('new_data'), 
+                'old_data.wiki = new_data.wiki AND old_data.id = new_data.id'
+            ) \
+            .whenNotMatchedInsertAll() \
+            .execute()
+    else:
+        silver_df.write \
+            .format('delta') \
+            .save(str(output_path))
 
 def main():
     builder = (
