@@ -2,6 +2,8 @@ from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
 from pathlib import Path
 
+from pyspark.sql.functions import col, count
+
 from src.transformations import transform_bronze_to_silver
 
 
@@ -13,7 +15,6 @@ def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
         .format('delta') \
         .mode('overwrite') \
         .save(str(output_path))
-
 
 
 def main():
