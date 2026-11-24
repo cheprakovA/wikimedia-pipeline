@@ -23,7 +23,7 @@ headers = {
 
 
 def load_checkpoint(path: Path) -> str | None:
-    if path.exists():
+    if path.exists() and path.stat().st_size > 0:
         with open(path, 'r') as fin:
             d = json.load(fin)
             return d.get('last_event_id')
@@ -103,4 +103,6 @@ def collect_data(max_events=30):
                     time.sleep(5)
 
         if count < max_events:
-            logging.error(f'Retry limit reached: collected {count} events')
+            err_description = f'Retry limit reached: collected {count} events'
+            logging.error(err_description)
+            raise ConnectionError(err_description)

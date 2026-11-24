@@ -7,55 +7,55 @@ from src.bronze_to_silver import run_pipeline as bts_pipeline
 from src.silver_to_gold import run_pipeline as stg_pipeline
 
 
-# def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
-#     raw_data_path = Path('data/raw/events_extended.jsonl')
-#     prepared_data_path = tmp_path / 'recent_changes'
-#     output_path = tmp_path / 'gold'
+def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
+    raw_data_path = Path('data/raw/events_extended.jsonl')
+    prepared_data_path = tmp_path / 'recent_changes'
+    output_path = tmp_path / 'gold'
 
-#     bts_pipeline(spark, raw_data_path, prepared_data_path)
-#     stg_pipeline(spark, prepared_data_path, output_path)
+    bts_pipeline(spark, raw_data_path, prepared_data_path)
+    stg_pipeline(spark, prepared_data_path, output_path)
 
-#     mart_hourly_changes = spark.read \
-#         .format('delta') \
-#         .load(str(output_path / 'hourly_changes'))
+    mart_hourly_changes = spark.read \
+        .format('delta') \
+        .load(str(output_path / 'hourly_changes'))
     
-#     mart_hourly_bot_activity = spark.read \
-#         .format('delta') \
-#         .load(str(output_path / 'hourly_bot_activity'))
+    mart_hourly_bot_activity = spark.read \
+        .format('delta') \
+        .load(str(output_path / 'hourly_bot_activity'))
     
-#     mart_top_edited_pages = spark.read \
-#         .format('delta') \
-#         .load(str(output_path / 'top_edited_pages'))
+    mart_top_edited_pages = spark.read \
+        .format('delta') \
+        .load(str(output_path / 'top_edited_pages'))
 
-#     mart_activity_spikes = spark.read \
-#         .format('delta') \
-#         .load(str(output_path / 'activity_spikes'))
+    mart_activity_spikes = spark.read \
+        .format('delta') \
+        .load(str(output_path / 'activity_spikes'))
 
-#     silver = spark.read \
-#         .format('delta') \
-#         .load(str(prepared_data_path))
+    silver = spark.read \
+        .format('delta') \
+        .load(str(prepared_data_path))
 
-#     assert silver.count() == 636
-#     assert mart_hourly_changes.count() == 72
+    assert silver.count() == 636
+    assert mart_hourly_changes.count() == 72
 
-#     total_events = mart_hourly_changes.agg(sum(col('event_count'))).first()[0]
+    total_events = mart_hourly_changes.agg(sum(col('event_count'))).first()[0]
 
-#     assert total_events == 636
-#     assert mart_hourly_bot_activity.count() == 72
-#     assert mart_top_edited_pages.count() == 12
+    assert total_events == 636
+    assert mart_hourly_bot_activity.count() == 72
+    assert mart_top_edited_pages.count() == 12
 
-#     assert mart_top_edited_pages.filter(
-#         ~col('rank').between(1, 10)
-#     ).count() == 0
+    assert mart_top_edited_pages.filter(
+        ~col('rank').between(1, 10)
+    ).count() == 0
 
-#     assert mart_top_edited_pages.groupBy('wiki', 'rank').count().filter(
-#         col('count') > 1
-#     ).count() == 0
+    assert mart_top_edited_pages.groupBy('wiki', 'rank').count().filter(
+        col('count') > 1
+    ).count() == 0
 
-#     total_spikes = mart_activity_spikes.agg(
-#         sum(when(col('is_spike') == True, 1).otherwise(0))).first()[0]
+    total_spikes = mart_activity_spikes.agg(
+        sum(when(col('is_spike') == True, 1).otherwise(0))).first()[0]
 
-#     assert total_spikes == 6
+    assert total_spikes == 6
 
 
 def test_incremental_load(spark: SparkSession, tmp_path: Path):

@@ -7,7 +7,15 @@ from src.transformations import transform_bronze_to_silver
 
 
 def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
-    bronze_df = spark.read.json(str(input_path))
+    if input_path.is_file():
+        paths = [str(input_path)]
+    else:
+        paths = [str(p) for p in input_path.glob('event_*.jsonl')]
+
+    if not paths:
+        raise FileNotFoundError(f'No input files: {input_path}')
+    
+    bronze_df = spark.read.json(paths)
     silver_df = transform_bronze_to_silver(bronze_df)
 
     if DeltaTable.isDeltaTable(spark, str(output_path)):
