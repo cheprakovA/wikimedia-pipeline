@@ -6,6 +6,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
 from src.transformations import transform_bronze_to_silver
+from src.bronze_to_silver import run_pipeline
 
 
 @pytest.fixture(scope='package')
@@ -60,23 +61,30 @@ def test_write_read_parquet(spark: SparkSession, tmp_path: Path):
 
 def test_pipeline_idempotency(spark: SparkSession, tmp_path: Path):
     spark.sparkContext.setLogLevel('ERROR')
-    
-    bronze_df = spark.read.json('tests/fixtures/events.jsonl')
 
-    output_path = str(tmp_path / 'recent_changes')
+    input_path = Path('tests', 'fixtures', 'events.jsonl')
+    output_path = tmp_path / 'recent_changes'
 
     for _ in range(2):
-        silver_df = transform_bronze_to_silver(bronze_df)
+        run_pipeline(spark, input_path, output_path)
 
-        silver_df.write \
-            .format('delta') \
-            .mode('overwrite') \
-            .save(output_path)
-
-    restored_df = spark.read.format('delta').load(output_path)
+    restored_df = spark.read.format('delta').load(str(output_path))
     unique_count = restored_df.select(col('wiki'), col('id')).distinct().count()
 
-    history = spark.sql(f'DESCRIBE HISTORY delta.`{output_path}`')
-    history.select('version', 'operation').show()
+    assert restored_df.count() == 2
+    assert unique_count == 2
 
-    assert restored_df.count() == unique_count
+    history = spark.sql(f'DESCRIBE HISTORY delta.`{str(output_path)}`')
+
+    assert history.count() == 2
+
+    v0 = spark.read.format('delta') \
+        .option('versionAsOf', 0).load(str(output_path))
+
+    v1 = spark.read.format('delta') \
+        .option('versionAsOf', 1).load(str(output_path))
+
+    assert v0.exceptAll(v1).count() == 0
+    assert v1.exceptAll(v0).count() == 0
+
+    

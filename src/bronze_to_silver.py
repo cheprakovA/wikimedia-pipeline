@@ -5,7 +5,15 @@ from pathlib import Path
 from src.transformations import transform_bronze_to_silver
 
 
-RAW_EVENTS_PATH = Path('tests/fixtures/events.jsonl')
+def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
+    bronze_df = spark.read.json(str(input_path))
+    silver_df = transform_bronze_to_silver(bronze_df)
+
+    silver_df.write \
+        .format('delta') \
+        .mode('overwrite') \
+        .save(str(output_path))
+
 
 
 def main():
@@ -24,20 +32,9 @@ def main():
 
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
-    try:
-        bronze_df = spark.read.json(str(RAW_EVENTS_PATH))
-        silver_df = transform_bronze_to_silver(bronze_df)
-    except:
-        spark.stop()
+    run_pipeline(spark, 'tests/fixtures/events.jsonl', 'data/silver/recent_changes')
 
-    silver_df.write \
-        .format('delta') \
-        .mode('overwrite') \
-        .save('data/silver/recent_changes')
-
-    restored_df = spark.read.format('delta').load('data/silver/recent_changes')
-
-    restored_df.show()
+    spark.stop()
 
 
 if __name__ == '__main__':
