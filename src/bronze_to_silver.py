@@ -32,7 +32,7 @@ def main():
 
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
-    run_pipeline(spark, 'tests/fixtures/events.jsonl', 'data/silver/recent_changes')
+    run_pipeline(spark, Path('data/raw/events_extended.jsonl'), Path('data/silver/recent_changes'))
 
     spark.stop()
 
