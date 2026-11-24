@@ -13,6 +13,19 @@ services:
       - ivy-cache:/root/.ivy2.5.2
     mem_limit: 3g
     cpus: 2
+  history-server:
+    image: wikimedia-pipeline:0.1
+    command:
+      - /app/.venv/lib/python3.12/site-packages/pyspark/bin/spark-class
+      - org.apache.spark.deploy.history.HistoryServer
+    environment:
+      SPARK_HISTORY_OPTS: "-Dspark.history.fs.logDirectory=file:///app/data/spark-events"
+      SPARK_DAEMON_MEMORY: "512m"
+    ports:
+      - "127.0.0.1:18080:18080"
+    volumes:
+      - ./data/spark-events:/app/data/spark-events:ro
+    mem_limit: 1g
 
 volumes:
   ivy-cache:
