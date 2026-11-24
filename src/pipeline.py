@@ -14,7 +14,9 @@ from src.config import (MAX_EVENTS,
                         SPARK_MASTER, 
                         SPARK_DRIVER_MEMORY, 
                         SPARK_SHUFFLE_PARTITIONS,
-                        RETENTION_DAYS)
+                        RETENTION_DAYS,
+                        DELTA_SNAPSHOT_PARTITIONS,
+                        BENCHMARK_MODE)
 
 
 RAW_DATA_DIR = Path('data/raw')
@@ -33,7 +35,7 @@ logging.basicConfig(
 
 
 def run():
-    logging.info('entry point; spark-session creation')
+    logging.info(f'benchmark mode: {BENCHMARK_MODE};  spark-session creation')
 
     builder = (
         SparkSession.builder
@@ -42,42 +44,60 @@ def run():
             .config('spark.driver.memory', SPARK_DRIVER_MEMORY)
             .config('spark.sql.shuffle.partitions', SPARK_SHUFFLE_PARTITIONS)
             .config('spark.sql.session.timeZone', 'UTC')
-            .config("spark.sql.extensions",
-                    "io.delta.sql.DeltaSparkSessionExtension")
-            .config("spark.sql.catalog.spark_catalog",
-                    "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+            .config('spark.sql.extensions',
+                    'io.delta.sql.DeltaSparkSessionExtension')
+            .config('spark.sql.catalog.spark_catalog',
+                    'org.apache.spark.sql.delta.catalog.DeltaCatalog')
+            .config('spark.eventLog.enabled', 'true')
+            .config('spark.eventLog.dir', 'file:///app/data/spark-events')
+            .config('spark.eventLog.compress', 'true')
+            .config('spark.databricks.delta.snapshotPartitions', 
+                    str(DELTA_SNAPSHOT_PARTITIONS))
     )
 
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
+    logging.info(spark.conf.get(
+        'spark.databricks.delta.snapshotPartitions',
+        'not explicitly configured'
+    ))
+
     logging.info('spark configured')
 
     try:
-        logging.info(f'collecting {MAX_EVENTS} events from wiki api')
+        if not BENCHMARK_MODE:
+            logging.info(f'collecting {MAX_EVENTS} events from wiki api')
 
-        start = time.perf_counter()
-        collect_data(MAX_EVENTS)
+            start = time.perf_counter()
+            collect_data(MAX_EVENTS)
 
-        logging.info(f'collected {MAX_EVENTS} events in '
-                     f'{time.perf_counter() - start:.2f} seconds; starting raw events processing')
+            logging.info(f'collected {MAX_EVENTS} events in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+        logging.info('starting raw events processing')
 
         start = time.perf_counter()
         bronze_to_silver(spark, RAW_DATA_DIR, SILVER_DATA_DIR)
 
         logging.info(f'silver processing completed {SILVER_DATA_DIR} in '
-                     f'{time.perf_counter() - start:.2f} seconds; starting data marts calculation')
+                     f'{time.perf_counter() - start:.2f} seconds')
+
+        logging.info('starting data marts calculation')
 
         start = time.perf_counter()
         silver_to_gold(spark, SILVER_DATA_DIR, GOLD_DATA_DIR)
 
         logging.info(f'marts calculation completed to {GOLD_DATA_DIR} in '
-                     f'{time.perf_counter() - start:.2f} seconds; starting cleanup')
-
-        start = time.perf_counter()
-        deleted_files = cleanup_raw_files(RAW_DATA_DIR, RETENTION_DAYS)
-
-        logging.info(f'deleted {deleted_files} old files in '
                      f'{time.perf_counter() - start:.2f} seconds')
+
+        if not BENCHMARK_MODE:
+            logging.info('starting cleanup')
+
+            start = time.perf_counter()
+            deleted_files = cleanup_raw_files(RAW_DATA_DIR, RETENTION_DAYS)
+
+            logging.info(f'deleted {deleted_files} old files in '
+                        f'{time.perf_counter() - start:.2f} seconds')
 
     except Exception:
         logging.exception('pipeline failed')
