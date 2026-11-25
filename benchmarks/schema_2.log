@@ -1,0 +1,107 @@
+ Container wikimedia-pipeline-pipeline-run-bdf152d218f4 Creating 
+ Container wikimedia-pipeline-pipeline-run-bdf152d218f4 Created 
+2026-11-24 23:55:20,239 INFO root benchmark mode: True;  spark-session creation
+WARNING: Using incubator modules: jdk.incubator.vector
+:: loading settings :: url = jar:file:/app/.venv/lib/python3.12/site-packages/pyspark/jars/ivy-2.5.3.jar!/org/apache/ivy/core/settings/ivysettings.xml
+Ivy Default Cache set to: /root/.ivy2.5.2/cache
+The jars for the packages stored in: /root/.ivy2.5.2/jars
+io.delta#delta-spark_4.1_2.13 added as a dependency
+:: resolving dependencies :: org.apache.spark#spark-submit-parent-e4207a69-be88-41f3-aefd-fdec4a1a0931;1.0
+	confs: [default]
+	found io.delta#delta-spark_4.1_2.13;4.2.0 in central
+	found io.delta#delta-storage;4.2.0 in central
+	found io.unitycatalog#unitycatalog-client;0.4.1 in central
+	found org.slf4j#slf4j-api;2.0.13 in central
+	found org.apache.logging.log4j#log4j-slf4j2-impl;2.25.3 in central
+	found org.apache.logging.log4j#log4j-api;2.25.3 in central
+	found com.google.code.findbugs#jsr305;3.0.2 in central
+	found org.apache.logging.log4j#log4j-core;2.25.3 in central
+	found io.delta#delta-kernel-api;4.2.0 in central
+	found org.roaringbitmap#RoaringBitmap;0.9.25 in central
+	found com.fasterxml.jackson.core#jackson-databind;2.13.5 in central
+	found com.fasterxml.jackson.core#jackson-annotations;2.13.5 in central
+	found com.fasterxml.jackson.core#jackson-core;2.13.5 in central
+	found com.fasterxml.jackson.datatype#jackson-datatype-jdk8;2.13.5 in central
+	found org.roaringbitmap#shims;0.9.25 in central
+	found io.delta#delta-kernel-defaults;4.2.0 in central
+	found org.apache.hadoop#hadoop-client-runtime;3.4.2 in central
+	found org.apache.parquet#parquet-hadoop;1.16.0 in central
+	found org.apache.parquet#parquet-column;1.16.0 in central
+	found org.apache.parquet#parquet-common;1.16.0 in central
+	found org.apache.parquet#parquet-format-structures;1.16.0 in central
+	found javax.annotation#javax.annotation-api;1.3.2 in central
+	found org.apache.parquet#parquet-encoding;1.16.0 in central
+	found org.locationtech.jts#jts-core;1.20.0 in central
+	found org.xerial.snappy#snappy-java;1.1.10.7 in central
+	found io.airlift#aircompressor;2.0.2 in central
+	found commons-pool#commons-pool;1.6 in central
+	found com.github.luben#zstd-jni;1.5.7-3 in central
+	found org.apache.hadoop#hadoop-client-api;3.4.2 in central
+	found commons-logging#commons-logging;1.3.0 in central
+	found org.apache.parquet#parquet-jackson;1.16.0 in central
+	found io.delta#delta-kernel-unitycatalog;4.2.0 in central
+:: resolution report :: resolve 1328ms :: artifacts dl 44ms
+	:: modules in use:
+	com.fasterxml.jackson.core#jackson-annotations;2.13.5 from central in [default]
+	com.fasterxml.jackson.core#jackson-core;2.13.5 from central in [default]
+	com.fasterxml.jackson.core#jackson-databind;2.13.5 from central in [default]
+	com.fasterxml.jackson.datatype#jackson-datatype-jdk8;2.13.5 from central in [default]
+	com.github.luben#zstd-jni;1.5.7-3 from central in [default]
+	com.google.code.findbugs#jsr305;3.0.2 from central in [default]
+	commons-logging#commons-logging;1.3.0 from central in [default]
+	commons-pool#commons-pool;1.6 from central in [default]
+	io.airlift#aircompressor;2.0.2 from central in [default]
+	io.delta#delta-kernel-api;4.2.0 from central in [default]
+	io.delta#delta-kernel-defaults;4.2.0 from central in [default]
+	io.delta#delta-kernel-unitycatalog;4.2.0 from central in [default]
+	io.delta#delta-spark_4.1_2.13;4.2.0 from central in [default]
+	io.delta#delta-storage;4.2.0 from central in [default]
+	io.unitycatalog#unitycatalog-client;0.4.1 from central in [default]
+	javax.annotation#javax.annotation-api;1.3.2 from central in [default]
+	org.apache.hadoop#hadoop-client-api;3.4.2 from central in [default]
+	org.apache.hadoop#hadoop-client-runtime;3.4.2 from central in [default]
+	org.apache.logging.log4j#log4j-api;2.25.3 from central in [default]
+	org.apache.logging.log4j#log4j-core;2.25.3 from central in [default]
+	org.apache.logging.log4j#log4j-slf4j2-impl;2.25.3 from central in [default]
+	org.apache.parquet#parquet-column;1.16.0 from central in [default]
+	org.apache.parquet#parquet-common;1.16.0 from central in [default]
+	org.apache.parquet#parquet-encoding;1.16.0 from central in [default]
+	org.apache.parquet#parquet-format-structures;1.16.0 from central in [default]
+	org.apache.parquet#parquet-hadoop;1.16.0 from central in [default]
+	org.apache.parquet#parquet-jackson;1.16.0 from central in [default]
+	org.locationtech.jts#jts-core;1.20.0 from central in [default]
+	org.roaringbitmap#RoaringBitmap;0.9.25 from central in [default]
+	org.roaringbitmap#shims;0.9.25 from central in [default]
+	org.slf4j#slf4j-api;2.0.13 from central in [default]
+	org.xerial.snappy#snappy-java;1.1.10.7 from central in [default]
+	:: evicted modules:
+	org.slf4j#slf4j-api;2.0.17 by [org.slf4j#slf4j-api;2.0.13] in [default]
+	org.slf4j#slf4j-api;1.7.36 by [org.slf4j#slf4j-api;2.0.13] in [default]
+	org.slf4j#slf4j-api;1.7.33 by [org.slf4j#slf4j-api;2.0.13] in [default]
+	org.xerial.snappy#snappy-java;1.1.10.4 by [org.xerial.snappy#snappy-java;1.1.10.7] in [default]
+	---------------------------------------------------------------------
+	|                  |            modules            ||   artifacts   |
+	|       conf       | number| search|dwnlded|evicted|| number|dwnlded|
+	---------------------------------------------------------------------
+	|      default     |   36  |   0   |   0   |   4   ||   32  |   0   |
+	---------------------------------------------------------------------
+:: retrieving :: org.apache.spark#spark-submit-parent-e4207a69-be88-41f3-aefd-fdec4a1a0931
+	confs: [default]
+	0 artifacts copied, 32 already retrieved (0kB/14ms)
+26/11/24 23:55:25 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+Using Spark's default log4j profile: org/apache/spark/log4j2-defaults.properties
+Setting default log level to "WARN".
+To adjust logging level use sc.setLogLevel(newLevel). For SparkR, use setLogLevel(newLevel).
+2026-11-24 23:55:31,233 INFO root 2
+2026-11-24 23:55:31,233 INFO root spark configured
+2026-11-24 23:55:31,233 INFO root starting raw events processing
+26/11/24 23:55:37 WARN SparkStringUtils: Truncated the string representation of a plan since it was too large. This behavior can be adjusted by setting 'spark.sql.debug.maxToStringFields'.
+[Stage 0:>                                                          (0 + 2) / 3][Stage 0:>                                                          (0 + 3) / 3][Stage 0:===================>                                       (1 + 2) / 3][Stage 0:=======================================>                   (2 + 1) / 3][Stage 2:>                                                          (0 + 2) / 2]                                                                                [Stage 8:>                                                          (0 + 2) / 3][Stage 8:>                  (0 + 2) / 3][Stage 9:>                  (0 + 0) / 2][Stage 8:============>      (2 + 1) / 3][Stage 9:>                  (0 + 1) / 2][Stage 8:============>      (2 + 1) / 3][Stage 9:=========>         (1 + 1) / 2]                                                                                [Stage 8:=======================================>                   (2 + 1) / 3][Stage 11:>                                                         (0 + 1) / 1]                                                                                2026-11-24 23:55:54,957 INFO root silver processing completed data/silver in 23.72 seconds
+2026-11-24 23:55:54,958 INFO root starting data marts calculation
+[Stage 25:===================>                                      (1 + 2) / 3]                                                                                [Stage 33:=============================>                            (1 + 1) / 2]                                                                                2026-11-24 23:56:07,719 INFO root marts calculation completed to data/gold in 12.76 seconds
+2026-11-24 23:56:08,126 INFO root spark stopped
+2026-11-24 23:56:08,130 INFO py4j.clientserver Closing down clientserver connection
+
+real	0m49.884s
+user	0m0.235s
+sys	0m0.143s

@@ -60,3 +60,26 @@ Keep `spark.databricks.delta.snapshotPartitions=2` for the current local workloa
 3. Run each snapshot partition configuration three times in fresh containers.
 4. Capture shell wall time and application phase timings in separate logs.
 5. Verify output row counts and logical equality, then compare medians.
+
+## Gold Version-Based Skip
+
+**Date:** 2026-11-25
+
+Implemented a Silver Delta version checkpoint to skip Gold recomputation when the source version remains unchanged and all Gold tables exist.
+
+### Benchmark results
+
+Three runs per configuration, with no new input files.
+
+| Metric | Before | After | Speedup |
+|---|---:|---:|---:|
+| Gold stage | 26.14 s | 5.29 s | 4.94x |
+| Total runtime | 41.78 s | 20.42 s | 2.05x |
+
+Total runtime decreased by 51.1%.
+
+### Limitations
+
+- Full Gold recomputation is still required when Silver changes.
+- Sequential pipeline execution is assumed.
+- Silver table recreation requires checkpoint invalidation.
