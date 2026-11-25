@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+from pathlib import Path
+
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
 import pytest
@@ -15,6 +18,7 @@ def spark():
                     'io.delta.sql.DeltaSparkSessionExtension')
             .config('spark.sql.catalog.spark_catalog',
                     'org.apache.spark.sql.delta.catalog.DeltaCatalog')
+             .config('spark.databricks.delta.snapshotPartitions', '2')
     )
 
     session = configure_spark_with_delta_pip(builder).getOrCreate()
@@ -22,3 +26,25 @@ def spark():
     yield session
 
     session.stop()
+
+
+@pytest.fixture
+def silver_path(spark: SparkSession, tmp_path: Path) -> Path:
+    silver_df = spark.createDataFrame(
+        [
+            ('enwiki', 1, datetime(2026, 11, 23, 16, 5, tzinfo=timezone.utc), 'Python', 'edit', False), 
+            ('enwiki', 2, datetime(2026, 11, 23, 17, 5, tzinfo=timezone.utc), 'Python', 'edit', True),
+            ('ruwiki', 3, datetime(2026, 11, 23, 18, 5, tzinfo=timezone.utc), 'Scala', 'edit', False),
+            ('ruwiki', 4, datetime(2026, 11, 23, 19, 5, tzinfo=timezone.utc), 'Scala', 'edit', True), 
+        ], ['wiki', 'id', 'event_timestamp', 'title', 'type', 'bot']
+    )
+
+    df_path = tmp_path / 'silver'
+
+    silver_df.write.format('delta').save(str(df_path))
+
+    return df_path
+
+
+
+

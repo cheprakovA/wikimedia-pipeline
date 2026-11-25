@@ -1,8 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from delta import configure_spark_with_delta_pip
-import pytest
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
@@ -11,11 +9,11 @@ from src.transformations import (transform_bronze_to_silver,
                                  aggregate_hourly_bot_activity,
                                  aggregate_top_edited_pages,
                                  detect_activity_spikes)
-from src.bronze_to_silver import run_pipeline
+from src.bronze_to_silver import run_pipeline, BRONZE_SCHEMA
 
 
 def test_transform_bronze_to_silver(spark: SparkSession):
-    bronze_df = spark.read.json('tests/fixtures/events.jsonl')
+    bronze_df = spark.read.schema(BRONZE_SCHEMA).json('tests/fixtures/events.jsonl')
     silver_df = transform_bronze_to_silver(bronze_df)
 
     assert silver_df.count() == 2
@@ -23,7 +21,7 @@ def test_transform_bronze_to_silver(spark: SparkSession):
 
 
 def test_write_read_parquet(spark: SparkSession, tmp_path: Path):
-    bronze_df = spark.read.json('tests/fixtures/events.jsonl')
+    bronze_df = spark.read.schema(BRONZE_SCHEMA).json('tests/fixtures/events.jsonl')
     silver_df = transform_bronze_to_silver(bronze_df).cache()
 
     output_path = str(tmp_path / 'recent_changes')
@@ -48,11 +46,12 @@ def test_pipeline_idempotency(spark: SparkSession, tmp_path: Path):
 
     input_path = Path('tests', 'fixtures', 'events.jsonl')
     output_path = tmp_path / 'recent_changes'
+    manifest_path = tmp_path / 'manifest.json'
 
     deltas = []
 
     for _ in range(2):
-        run_pipeline(spark, input_path, output_path)
+        run_pipeline(spark, input_path, output_path, manifest_path)
         deltas.append(spark.read.format('delta') \
                 .option('versionAsOf', 0).load(str(output_path))
         )

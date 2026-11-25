@@ -1,10 +1,10 @@
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
-
-import pytest
-from src.collector import collect_data, load_checkpoint
+from unittest.mock import MagicMock, patch
 
 from requests.exceptions import ConnectionError
+
+from src.collector import collect_data
+from src.manifest import load_checkpoint
 
 
 def broken_stream():
@@ -57,16 +57,17 @@ def test_mock_collector(tmp_path: Path):
     first_connection.__enter__.return_value = first_response
     second_connection.__enter__.return_value = second_response
 
+    checkpoint_path = tmp_path / 'collector.json'
+
     with patch('src.collector.requests.get') as mock_get:
         mock_get.side_effect = [
             first_connection,
             second_connection
         ]
 
-        with patch('src.collector.CHECKPOINTS_PATH', tmp_path / 'collector.json'):
-            with patch('src.collector.SAMPLES_DIR', tmp_path):
-                with patch('src.collector.time.sleep'):
-                    collect_data(5)
+
+        with patch('src.collector.time.sleep'):
+            collect_data(checkpoint_path, tmp_path, 5)
     
         assert mock_get.call_count == 2
 
@@ -100,24 +101,24 @@ def test_checkpoint(tmp_path: Path):
     first_connection.__enter__.return_value = first_response
     second_connection.__enter__.return_value = second_response
 
+    checkpoint_path = tmp_path / 'collector.json'
+
     with patch('src.collector.requests.get') as mock_get:
         mock_get.side_effect = [
             first_connection,
             second_connection
         ]
 
-        with patch('src.collector.CHECKPOINTS_PATH', tmp_path / 'collector.json'):
-            with patch('src.collector.SAMPLES_DIR', tmp_path):
-                with patch('src.collector.time.sleep'):
-                    collect_data(2)
-                    first_call = mock_get.call_args_list[0]
-                    assert first_call.kwargs['headers'].get('Last-Event-ID') == None
-                    
-                    collect_data(3)
-                    second_call = mock_get.call_args_list[1]
-                    assert second_call.kwargs['headers']['Last-Event-ID'] == '567'
+        with patch('src.collector.time.sleep'):
+            collect_data(checkpoint_path, tmp_path, 2)
+            first_call = mock_get.call_args_list[0]
+            assert first_call.kwargs['headers'].get('Last-Event-ID') == None
+            
+            collect_data(checkpoint_path, tmp_path, 3)
+            second_call = mock_get.call_args_list[1]
+            assert second_call.kwargs['headers']['Last-Event-ID'] == '567'
 
-                    assert mock_get.call_count == 2
+            assert mock_get.call_count == 2
 
         assert len(list(tmp_path.glob('*.jsonl'))) == 2
         assert load_checkpoint(tmp_path / 'collector.json') == '3457'

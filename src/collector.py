@@ -8,15 +8,10 @@ import json
 
 from requests.exceptions import RequestException
 
-from src.config import MAX_EVENTS
+from src.manifest import load_checkpoint, save_checkpoint
+
 
 URL = 'https://stream.wikimedia.org/v2/stream/recentchange'
-
-SAMPLES_DIR = Path('data/raw')
-CHECKPOINTS_PATH = Path('data/checkpoints/collector.json')
-
-SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
-CHECKPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 headers = {
     'User-Agent': 'WikimediaPipeline/0.1 (contact: carbon340@gmail.com)',
@@ -24,32 +19,16 @@ headers = {
 }
 
 
-def load_checkpoint(path: Path) -> str | None:
-    if path.exists() and path.stat().st_size > 0:
-        with open(path, 'r') as fin:
-            d = json.load(fin)
-            return d.get('last_event_id')
-
-
-def save_checkpoint(path: Path, event_id: str) -> None:
-    tmp_path = path.with_suffix('.tmp')
-
-    with open(tmp_path, 'w') as fout:
-        fout.write(json.dumps({'last_event_id': event_id}))
-
-    tmp_path.replace(path)
-
-
-def collect_data(max_events: int = 30):
+def collect_data(checkpoint_path: Path, raw_data_dir: Path, max_events: int = 30):
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
-    full_path = SAMPLES_DIR / fname
+    full_path = raw_data_dir / fname
+    last_event_id = load_checkpoint(checkpoint_path)
 
     attempts = 0
 
     with open(full_path, mode='w', encoding='utf-8') as fout:
         count = 0
-        last_event_id = load_checkpoint(CHECKPOINTS_PATH)
 
         while count < max_events and attempts < 5:
             pending_event_id = None
@@ -84,7 +63,7 @@ def collect_data(max_events: int = 30):
 
                             if pending_event_id is not None:
                                 last_event_id = pending_event_id
-                                save_checkpoint(CHECKPOINTS_PATH, last_event_id)
+                                save_checkpoint(checkpoint_path, last_event_id)
 
                             pending_data = []
                             pending_event_id = None
@@ -96,18 +75,18 @@ def collect_data(max_events: int = 30):
                             break
 
                     if count < max_events:
-                        logging.warning('Stream closed unexpectedly')
+                        logging.warning('stream closed unexpectedly')
                         attempts += 1
                         if attempts < 5:
                             time.sleep(5)
 
             except RequestException:
-                logging.exception('Connection failed')
+                logging.exception('connection failed')
                 attempts += 1
                 if attempts < 5:
                     time.sleep(5)
 
         if count < max_events:
-            err_description = f'Retry limit reached: collected {count} events'
+            err_description = f'retry limit reached: collected {count} events'
             logging.error(err_description)
             raise ConnectionError(err_description)

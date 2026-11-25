@@ -11,9 +11,11 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
     raw_data_path = Path('data/raw/events_extended.jsonl')
     prepared_data_path = tmp_path / 'recent_changes'
     output_path = tmp_path / 'gold'
+    manifest_path = tmp_path / 'manifest.json'
+    checkpoint_path = tmp_path / 'checkpoint.json'
 
-    bts_pipeline(spark, raw_data_path, prepared_data_path)
-    stg_pipeline(spark, prepared_data_path, output_path)
+    bts_pipeline(spark, raw_data_path, prepared_data_path, manifest_path)
+    stg_pipeline(spark, prepared_data_path, output_path, checkpoint_path)
 
     mart_hourly_changes = spark.read \
         .format('delta') \
@@ -62,14 +64,15 @@ def test_incremental_load(spark: SparkSession, tmp_path: Path):
     raw_data_path = Path('data/raw/events_extended.jsonl')
     increment_data_path = Path('tests/fixtures/events_incremental.jsonl')
     silver_data_path = tmp_path / 'recent_changes'
+    manifest_path = tmp_path / 'manifest.json'
 
-    bts_pipeline(spark, raw_data_path, silver_data_path)
+    bts_pipeline(spark, raw_data_path, silver_data_path, manifest_path)
 
     delta_table = spark.read.format('delta').load(str(silver_data_path))
 
     assert delta_table.count() == 636
 
-    bts_pipeline(spark, increment_data_path, silver_data_path)
+    bts_pipeline(spark, increment_data_path, silver_data_path, manifest_path)
 
     history = spark.sql(f'DESCRIBE HISTORY delta.`{silver_data_path}`')
     # latest_version = history.selectExpr('max(version)').collect()
