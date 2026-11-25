@@ -1,4 +1,5 @@
 from os import getenv
+from pathlib import Path
 
 
 def get_positive_int(name: str, default: int) -> int:
@@ -27,3 +28,17 @@ SPARK_SHUFFLE_PARTITIONS = get_positive_int('SPARK_SHUFFLE_PARTITIONS', 2)
 DELTA_SNAPSHOT_PARTITIONS = get_positive_int('DELTA_SNAPSHOT_PARTITIONS', 2)
 
 BENCHMARK_MODE = getenv('BENCHMARK_MODE', 'false') == 'true'
+
+SILVER_DATA_DIR = getenv('SILVER_DATA_DIR', 'data/silver/')
+
+GOLD_DATA_DIR = getenv('GOLD_DATA_DIR', 'data/gold/')
+
+S3_ENDPOINT = getenv('S3_ENDPOINT', 'http://localhost:8333')
+
+MANIFEST_PATH = getenv('MANIFEST_PATH', 'data/checkpoints/bronze_to_silver.json')
+
+GOLD_CHECKPOINT_PATH = getenv('GOLD_CHECKPOINT_PATH', 'data/checkpoints/silver_to_gold.json')
+
+S3_BUCKET = getenv('S3_BUCKET', 'wikimedia')
+
+RAW_S3_PREFIX = getenv('RAW_S3_PREFIX', 'data/raw/')

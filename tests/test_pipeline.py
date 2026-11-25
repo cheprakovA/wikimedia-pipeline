@@ -9,8 +9,8 @@ from src.silver_to_gold import run_pipeline as stg_pipeline
 
 def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
     raw_data_path = Path('data/raw/events_extended.jsonl')
-    prepared_data_path = tmp_path / 'recent_changes'
-    output_path = tmp_path / 'gold'
+    prepared_data_path = str(tmp_path / 'recent_changes')
+    output_path = str(tmp_path / 'gold')
     manifest_path = tmp_path / 'manifest.json'
     checkpoint_path = tmp_path / 'checkpoint.json'
 
@@ -19,23 +19,24 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
 
     mart_hourly_changes = spark.read \
         .format('delta') \
-        .load(str(output_path / 'hourly_changes'))
+        .load(output_path.rstrip('/') + '/hourly_changes')
     
     mart_hourly_bot_activity = spark.read \
         .format('delta') \
-        .load(str(output_path / 'hourly_bot_activity'))
+        .load(output_path.rstrip('/') + '/hourly_bot_activity')
+
     
     mart_top_edited_pages = spark.read \
         .format('delta') \
-        .load(str(output_path / 'top_edited_pages'))
+        .load(output_path.rstrip('/') + '/top_edited_pages')
 
     mart_activity_spikes = spark.read \
         .format('delta') \
-        .load(str(output_path / 'activity_spikes'))
+        .load(output_path.rstrip('/') + '/activity_spikes')
 
     silver = spark.read \
         .format('delta') \
-        .load(str(prepared_data_path))
+        .load(prepared_data_path)
 
     assert silver.count() == 636
     assert mart_hourly_changes.count() == 72
@@ -63,12 +64,12 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
 def test_incremental_load(spark: SparkSession, tmp_path: Path):
     raw_data_path = Path('data/raw/events_extended.jsonl')
     increment_data_path = Path('tests/fixtures/events_incremental.jsonl')
-    silver_data_path = tmp_path / 'recent_changes'
+    silver_data_path = str(tmp_path / 'recent_changes')
     manifest_path = tmp_path / 'manifest.json'
 
     bts_pipeline(spark, raw_data_path, silver_data_path, manifest_path)
 
-    delta_table = spark.read.format('delta').load(str(silver_data_path))
+    delta_table = spark.read.format('delta').load(silver_data_path)
 
     assert delta_table.count() == 636
 
@@ -79,7 +80,7 @@ def test_incremental_load(spark: SparkSession, tmp_path: Path):
 
     result = spark.read \
         .format('delta') \
-        .load(str(silver_data_path))
+        .load(silver_data_path)
         # .option('versionAsOf', latest_version[0][0])
 
     assert result.select('wiki', 'id').distinct().count() == 646

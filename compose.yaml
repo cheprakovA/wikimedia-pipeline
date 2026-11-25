@@ -8,6 +8,13 @@ services:
       SPARK_MASTER: "local[2]"
       SPARK_DRIVER_MEMORY: "1g"
       SPARK_SHUFFLE_PARTITIONS: "2"
+      AWS_ACCESS_KEY_ID: admin
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      S3_ENDPOINT: http://seaweedfs:8333
+      SILVER_DATA_DIR: s3a://wikimedia/data/silver
+      GOLD_DATA_DIR: s3a://wikimedia/data/gold
+      MANIFEST_PATH: data/checkpoints/s3/bronze_to_silver.json
+      GOLD_CHECKPOINT_PATH: data/checkpoints/s3/silver_to_gold.json
     volumes:
       - ./data:/app/data
       - ivy-cache:/root/.ivy2.5.2
@@ -26,6 +33,17 @@ services:
     volumes:
       - ./data/spark-events:/app/data/spark-events:ro
     mem_limit: 1g
+  seaweedfs:
+    image: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    environment:
+      AWS_ACCESS_KEY_ID: admin
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      S3_BUCKET: wikimedia
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - weed-data:/data
 
 volumes:
   ivy-cache:
+  weed-data:

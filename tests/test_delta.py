@@ -60,7 +60,7 @@ def test_read_versions(spark: SparkSession, tmp_path: Path):
 
 def test_no_new_files(spark: SparkSession, tmp_path: Path):
     input_path = tmp_path / 'event_test.jsonl'
-    output_path = tmp_path / 'silver'
+    output_path = str(tmp_path / 'silver')
     manifest_path = tmp_path / 'manifest.json'
 
     input_path.write_text(
@@ -76,8 +76,8 @@ def test_no_new_files(spark: SparkSession, tmp_path: Path):
         mock_delta.assert_not_called()
 
 
-def test_gold_skipped_when_version_unchanged(spark: SparkSession, tmp_path: Path, silver_path: Path):
-    output_dir = tmp_path / 'gold'
+def test_gold_skipped_when_version_unchanged(spark: SparkSession, tmp_path: Path, silver_path: str):
+    output_dir = str(tmp_path / 'gold')
     checkpoint_path = tmp_path / 'checkpoint.json'
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
@@ -90,8 +90,8 @@ def test_gold_skipped_when_version_unchanged(spark: SparkSession, tmp_path: Path
         mock_aggregate.assert_not_called()
 
 
-def test_gold_recalculated_when_version_changed(spark: SparkSession, tmp_path: Path, silver_path: Path):
-    output_dir = tmp_path / 'gold'
+def test_gold_recalculated_when_version_changed(spark: SparkSession, tmp_path: Path, silver_path: str):
+    output_dir = str(tmp_path / 'gold')
     checkpoint_path = tmp_path / 'checkpoint.json'
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
@@ -107,23 +107,23 @@ def test_gold_recalculated_when_version_changed(spark: SparkSession, tmp_path: P
     assert load_silver_version(checkpoint_path) == 1
 
     hourly_df = spark.read.format('delta').load(
-        str(output_dir / 'hourly_changes')
+        output_dir.rstrip('/') + '/hourly_changes'
     )
     total = hourly_df.agg(sum('event_count')).first()[0]
 
     assert total == 5
 
 
-def test_gold_recalculated_when_mart_missing(spark: SparkSession, tmp_path: Path, silver_path: Path):
-    output_dir = tmp_path / 'gold'
+def test_gold_recalculated_when_mart_missing(spark: SparkSession, tmp_path: Path, silver_path: str):
+    output_dir = str(tmp_path / 'gold')
     checkpoint_path = tmp_path / 'checkpoint.json'
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
 
-    shutil.rmtree(output_dir / 'hourly_changes')
+    shutil.rmtree(output_dir.rstrip('/') + '/hourly_changes')
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
 
-    assert DeltaTable.isDeltaTable(spark, str(output_dir / 'hourly_changes'))
+    assert DeltaTable.isDeltaTable(spark, output_dir.rstrip('/') + '/hourly_changes')
     assert load_silver_version(checkpoint_path) == 0
 

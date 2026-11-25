@@ -8,6 +8,7 @@ from pathlib import Path
 
 from src.transformations import transform_bronze_to_silver
 from src.manifest import load_manifest, save_manifest
+from src.s3_storage import S3Storage
 
 
 BRONZE_SCHEMA = StructType([
@@ -20,37 +21,32 @@ BRONZE_SCHEMA = StructType([
 ])
 
 
-def run_pipeline(spark: SparkSession, input_path: Path, 
-                 output_path: Path, manifest_path: Path):
+def run_pipeline(storage: S3Storage, 
+                 spark: SparkSession, 
+                 prefix: str, 
+                 output_path: str, 
+                 manifest_path: Path) -> None:
     processed_files = load_manifest(manifest_path)
-    is_delta = DeltaTable.isDeltaTable(spark, str(output_path))
+    is_delta = DeltaTable.isDeltaTable(spark, output_path)
 
     if processed_files and not is_delta:
         raise RuntimeError('manifest contains processed files, ' 
                            'but Silver table is missing')
 
-    if not input_path.exists():
-        raise FileNotFoundError(f'No input files: {input_path}')
+    new_keys = [key for key, _ in storage.list_objects(prefix)
+                if key.endswith('.jsonl') and key not in processed_files]
 
-    if input_path.is_file():
-        candidates = [input_path]
-    else:
-        candidates = list(input_path.glob('event_*.jsonl'))
-
-    paths = [
-        str(p) for p in candidates
-        if p.is_file() and p.name not in processed_files
-    ]
+    paths = [f's3a://{storage.bucket}/{key}' for key in new_keys]
     
     if not paths:
-        logging.info(f'no new files were added to {input_path}')
+        logging.info(f'no new files were added to {prefix}')
         return
     
     bronze_df = spark.read.schema(BRONZE_SCHEMA).json(paths)
     silver_df = transform_bronze_to_silver(bronze_df)
 
     if is_delta:
-        delta_table = DeltaTable.forPath(spark, str(output_path))
+        delta_table = DeltaTable.forPath(spark, output_path)
         delta_table.alias('old_data') \
             .merge(
                 silver_df.alias('new_data'), 
@@ -61,31 +57,6 @@ def run_pipeline(spark: SparkSession, input_path: Path,
     else:
         silver_df.write \
             .format('delta') \
-            .save(str(output_path))
+            .save(output_path)
 
-    save_manifest(manifest_path, 
-                  processed_files.union(Path(p).name for p in paths))
-
-def main():
-    builder = (
-        SparkSession.builder
-            .appName('WikimediaPipeline')
-            .master('local[2]')
-            .config('spark.driver.memory', '1g')
-            .config('spark.sql.shuffle.partitions', '2')
-            .config('spark.sql.session.timeZone', 'UTC')
-            .config("spark.sql.extensions",
-                    "io.delta.sql.DeltaSparkSessionExtension")
-            .config("spark.sql.catalog.spark_catalog",
-                    "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-    )
-
-    spark = configure_spark_with_delta_pip(builder).getOrCreate()
-
-    run_pipeline(spark, Path('data/raw/events_extended.jsonl'), Path('data/silver/recent_changes'))
-
-    spark.stop()
-
-
-if __name__ == '__main__':
-    main()
+    save_manifest(manifest_path, processed_files.union(new_keys))

@@ -30,7 +30,7 @@ def test_write_read_parquet(spark: SparkSession, tmp_path: Path):
         .mode('overwrite') \
         .parquet(output_path)
 
-    restored_df = spark.read.parquet(str(output_path))
+    restored_df = spark.read.parquet(output_path)
 
     assert silver_df.count() == restored_df.count()
     assert silver_df.schema == restored_df.schema
@@ -45,7 +45,7 @@ def test_pipeline_idempotency(spark: SparkSession, tmp_path: Path):
     spark.sparkContext.setLogLevel('ERROR')
 
     input_path = Path('tests', 'fixtures', 'events.jsonl')
-    output_path = tmp_path / 'recent_changes'
+    output_path = str(tmp_path / 'recent_changes')
     manifest_path = tmp_path / 'manifest.json'
 
     deltas = []
@@ -53,10 +53,10 @@ def test_pipeline_idempotency(spark: SparkSession, tmp_path: Path):
     for _ in range(2):
         run_pipeline(spark, input_path, output_path, manifest_path)
         deltas.append(spark.read.format('delta') \
-                .option('versionAsOf', 0).load(str(output_path))
+                .option('versionAsOf', 0).load(output_path)
         )
 
-    restored_df = spark.read.format('delta').load(str(output_path))
+    restored_df = spark.read.format('delta').load(output_path)
     unique_count = restored_df.select(col('wiki'), col('id')).distinct().count()
 
     assert restored_df.count() == 2

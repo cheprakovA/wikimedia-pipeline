@@ -9,6 +9,7 @@ import json
 from requests.exceptions import RequestException
 
 from src.manifest import load_checkpoint, save_checkpoint
+from src.s3_storage import S3Storage
 
 
 URL = 'https://stream.wikimedia.org/v2/stream/recentchange'
@@ -19,7 +20,10 @@ headers = {
 }
 
 
-def collect_data(checkpoint_path: Path, raw_data_dir: Path, max_events: int = 30):
+def collect_data(storage: S3Storage, 
+                 checkpoint_path: Path, 
+                 raw_data_dir: Path, 
+                 max_events: int = 30) -> None:
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = raw_data_dir / fname
@@ -63,7 +67,6 @@ def collect_data(checkpoint_path: Path, raw_data_dir: Path, max_events: int = 30
 
                             if pending_event_id is not None:
                                 last_event_id = pending_event_id
-                                save_checkpoint(checkpoint_path, last_event_id)
 
                             pending_data = []
                             pending_event_id = None
@@ -90,3 +93,9 @@ def collect_data(checkpoint_path: Path, raw_data_dir: Path, max_events: int = 30
             err_description = f'retry limit reached: collected {count} events'
             logging.error(err_description)
             raise ConnectionError(err_description)
+
+    storage.upload_local_file(full_path, 'data/raw/' + full_path.name)
+    save_checkpoint(checkpoint_path, last_event_id)
+
+    full_path.unlink()
+    

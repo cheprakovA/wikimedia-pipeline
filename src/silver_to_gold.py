@@ -11,8 +11,8 @@ from src.transformations import (aggregate_hourly_changes, aggregate_hourly_bot_
 from src.manifest import load_silver_version, save_silver_version
 
 
-def get_delta_version(spark: SparkSession, path: Path) -> int:
-    latest = DeltaTable.forPath(spark, str(path)) \
+def get_delta_version(spark: SparkSession, path: str) -> int:
+    latest = DeltaTable.forPath(spark, path) \
         .history(1) \
         .select('version') \
         .first()[0]
@@ -20,8 +20,8 @@ def get_delta_version(spark: SparkSession, path: Path) -> int:
     return latest
 
 
-def run_pipeline(spark: SparkSession, input_path: Path, 
-                 output_dir: Path, checkpoint_path: Path):
+def run_pipeline(spark: SparkSession, input_path: str, 
+                 output_path: str, checkpoint_path: Path):
     current_version = get_delta_version(spark, input_path)
     saved_version = load_silver_version(checkpoint_path)
 
@@ -34,7 +34,7 @@ def run_pipeline(spark: SparkSession, input_path: Path,
         ]
 
         gold_exists = all(
-            DeltaTable.isDeltaTable(spark, str(output_dir / name))
+            DeltaTable.isDeltaTable(spark, output_path + '/' + name)
             for name in gold_tables
         )
 
@@ -42,7 +42,7 @@ def run_pipeline(spark: SparkSession, input_path: Path,
             logging.info('silver version unchanged; skipping gold.')
             return
     
-    silver_df = spark.read.format('delta').load(str(input_path))
+    silver_df = spark.read.format('delta').load(input_path)
 
     silver_df.persist()
 
@@ -55,49 +55,24 @@ def run_pipeline(spark: SparkSession, input_path: Path,
         mart_hourly_changes.write \
             .format('delta') \
             .mode('overwrite') \
-            .save(str(output_dir / 'hourly_changes'))
+            .save(f'{output_path.rstrip("/")}/hourly_changes')
 
         mart_hourly_bot_activity.write \
             .format('delta') \
             .mode('overwrite') \
-            .save(str(output_dir / 'hourly_bot_activity'))
+            .save(f'{output_path.rstrip("/")}/hourly_bot_activity')
 
         mart_top_edited_pages.write \
             .format('delta') \
             .mode('overwrite') \
-            .save(str(output_dir / 'top_edited_pages'))
+            .save(f'{output_path.rstrip("/")}/top_edited_pages')
 
         mart_activity_spikes.write \
             .format('delta') \
             .mode('overwrite') \
-            .save(str(output_dir / 'activity_spikes'))
+            .save(f'{output_path.rstrip("/")}/activity_spikes')
 
         save_silver_version(checkpoint_path, current_version)
 
     finally:
         silver_df.unpersist()
-
-
-def main():
-    builder = (
-        SparkSession.builder
-            .appName('WikimediaPipeline')
-            .master('local[2]')
-            .config('spark.driver.memory', '1g')
-            .config('spark.sql.shuffle.partitions', '2')
-            .config('spark.sql.session.timeZone', 'UTC')
-            .config('spark.sql.extensions',
-                    'io.delta.sql.DeltaSparkSessionExtension')
-            .config('spark.sql.catalog.spark_catalog',
-                    'org.apache.spark.sql.delta.catalog.DeltaCatalog')
-    )
-
-    spark = configure_spark_with_delta_pip(builder).getOrCreate()
-
-    run_pipeline(spark, Path('data/silver/recent_changes'), Path('data/gold'))
-
-    spark.stop()
-
-
-if __name__ == '__main__':
-    main()

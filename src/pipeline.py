@@ -1,4 +1,5 @@
 import logging
+import os
 from pathlib import Path
 import time
 
@@ -10,25 +11,30 @@ from src.bronze_to_silver import run_pipeline as bronze_to_silver
 from src.silver_to_gold import run_pipeline as silver_to_gold
 from src.retention import cleanup_raw_files
 
+from src.s3_storage import S3Storage, create_s3_client
+
 from src.config import (MAX_EVENTS, 
                         SPARK_MASTER, 
                         SPARK_DRIVER_MEMORY, 
                         SPARK_SHUFFLE_PARTITIONS,
                         RETENTION_DAYS,
                         DELTA_SNAPSHOT_PARTITIONS,
-                        BENCHMARK_MODE)
+                        BENCHMARK_MODE,
+                        S3_ENDPOINT,
+                        S3_BUCKET,
+                        RAW_S3_PREFIX,
+                        SILVER_DATA_DIR,
+                        GOLD_DATA_DIR,
+                        MANIFEST_PATH,
+                        GOLD_CHECKPOINT_PATH)
 
 
 RAW_DATA_DIR = Path('data/raw')
-SILVER_DATA_DIR = Path('data/silver')
-GOLD_DATA_DIR = Path('data/gold')
-MANIFEST_PATH = Path('data/checkpoints/bronze_to_silver.json')
-SILVER_VERSION_CHECKPOINT_PATH =  Path('data/checkpoints/silver_to_gold.json')
 COLLECTOR_CHECKPOINT_PATH = Path('data/checkpoints/collector.json')
 
 RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-SILVER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-GOLD_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# SILVER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# GOLD_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 logging.basicConfig(
@@ -56,31 +62,46 @@ def run():
             .config('spark.eventLog.compress', 'true')
             .config('spark.databricks.delta.snapshotPartitions', 
                     str(DELTA_SNAPSHOT_PARTITIONS))
+            .config('spark.hadoop.fs.s3a.endpoint', S3_ENDPOINT)
+            .config('spark.hadoop.fs.s3a.endpoint.region', 'us-east-1')
+            .config('spark.hadoop.fs.s3a.path.style.access', 'true')
+            .config('spark.hadoop.fs.s3a.connection.ssl.enabled', 'false')
+            .config(
+                'spark.hadoop.fs.s3a.aws.credentials.provider',
+                'software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider'
+            )
     )
 
-    spark = configure_spark_with_delta_pip(builder).getOrCreate()
-
-    # logging.info(spark.conf.get(
-    #     'spark.databricks.delta.snapshotPartitions',
-    #     'not explicitly configured'
-    # ))
+    spark = configure_spark_with_delta_pip(
+        builder, 
+        extra_packages=['org.apache.hadoop:hadoop-aws:3.4.2']
+    ).getOrCreate()
 
     logging.info('spark configured')
+
+    client = create_s3_client()
+    storage = S3Storage(client, S3_BUCKET)
 
     try:
         if not BENCHMARK_MODE:
             logging.info(f'collecting {MAX_EVENTS} events from wiki api')
 
             start = time.perf_counter()
-            collect_data(COLLECTOR_CHECKPOINT_PATH, RAW_DATA_DIR, MAX_EVENTS)
+            collect_data(storage, COLLECTOR_CHECKPOINT_PATH, RAW_DATA_DIR, MAX_EVENTS)
 
             logging.info(f'collected {MAX_EVENTS} events in '
-                        f'{time.perf_counter() - start:.2f} seconds')
+                         f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info('starting raw events processing')
 
         start = time.perf_counter()
-        bronze_to_silver(spark, RAW_DATA_DIR, SILVER_DATA_DIR, MANIFEST_PATH)
+        bronze_to_silver(
+            storage, 
+            spark, 
+            RAW_S3_PREFIX, 
+            SILVER_DATA_DIR, 
+            Path(MANIFEST_PATH)
+        )
 
         logging.info(f'silver processing completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
@@ -89,7 +110,7 @@ def run():
 
         start = time.perf_counter()
         silver_to_gold(spark, SILVER_DATA_DIR, GOLD_DATA_DIR, 
-                       SILVER_VERSION_CHECKPOINT_PATH)
+                       Path(GOLD_CHECKPOINT_PATH))
 
         logging.info(f'marts calculation completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
@@ -98,10 +119,12 @@ def run():
             logging.info('starting cleanup')
 
             start = time.perf_counter()
-            deleted_files = cleanup_raw_files(RAW_DATA_DIR, RETENTION_DAYS)
+            deleted_files = cleanup_raw_files(
+                storage, RAW_S3_PREFIX, Path(MANIFEST_PATH), RETENTION_DAYS
+            )
 
             logging.info(f'deleted {deleted_files} old files in '
-                        f'{time.perf_counter() - start:.2f} seconds')
+                         f'{time.perf_counter() - start:.2f} seconds')
 
     except Exception:
         logging.exception('pipeline failed')

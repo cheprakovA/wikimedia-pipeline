@@ -2,21 +2,30 @@ from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 
+from src.s3_storage import S3Storage
+from src.manifest import load_manifest
 
-def cleanup_raw_files(directory: Path, retention_days: int = 7) -> int:
+
+def cleanup_raw_files(storage: S3Storage, 
+                      prefix: str, 
+                      manifest_path: Path,
+                      retention_days: int = 7) -> int:
     deleted_count = 0
     deadline_dt = datetime.now(tz=timezone.utc) - timedelta(days=retention_days)
 
-    for file in directory.glob('event_*.jsonl'):
-        if not file.is_file():
+    processed_files = load_manifest(manifest_path)
+
+    for key, last_modified in storage.list_objects(prefix):
+        if not key.endswith('jsonl'):
             continue
 
-        modified_dt = datetime.fromtimestamp(file.stat().st_mtime, tz=timezone.utc)
+        if key not in processed_files:
+            continue
 
-        if modified_dt < deadline_dt:
-            file.unlink()
+        if last_modified < deadline_dt:
+            storage.delete_object(key)
             deleted_count += 1
-            logging.info(f'deleted file: {file}')
+            logging.info(f'deleted file from storage: {key}')
 
     return deleted_count
 
