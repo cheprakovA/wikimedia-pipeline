@@ -1,24 +1,55 @@
+import logging
+
 from delta import configure_spark_with_delta_pip
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
+from pyspark.sql.types import BooleanType, LongType, StringType, StructType, StructField
 from pathlib import Path
 
 from src.transformations import transform_bronze_to_silver
+from src.manifest import load_manifest, save_manifest
 
 
-def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
-    if input_path.is_file():
-        paths = [str(input_path)]
-    else:
-        paths = [str(p) for p in input_path.glob('event_*.jsonl')]
+BRONZE_SCHEMA = StructType([
+    StructField('wiki',      StringType(),  True),
+    StructField('id',        LongType(),    True),
+    StructField('timestamp', LongType(),    True),
+    StructField('title',     StringType(),  True),
+    StructField('type',      StringType(),  True),
+    StructField('bot',       BooleanType(), True),
+])
 
-    if not paths:
+
+def run_pipeline(spark: SparkSession, input_path: Path, 
+                 output_path: Path, manifest_path: Path):
+    processed_files = load_manifest(manifest_path)
+    is_delta = DeltaTable.isDeltaTable(spark, str(output_path))
+
+    if processed_files and not is_delta:
+        raise RuntimeError('manifest contains processed files, ' 
+                           'but Silver table is missing')
+
+    if not input_path.exists():
         raise FileNotFoundError(f'No input files: {input_path}')
+
+    if input_path.is_file():
+        candidates = [input_path]
+    else:
+        candidates = list(input_path.glob('event_*.jsonl'))
+
+    paths = [
+        str(p) for p in candidates
+        if p.is_file() and p.name not in processed_files
+    ]
     
-    bronze_df = spark.read.json(paths)
+    if not paths:
+        logging.info(f'no new files were added to {input_path}')
+        return
+    
+    bronze_df = spark.read.schema(BRONZE_SCHEMA).json(paths)
     silver_df = transform_bronze_to_silver(bronze_df)
 
-    if DeltaTable.isDeltaTable(spark, str(output_path)):
+    if is_delta:
         delta_table = DeltaTable.forPath(spark, str(output_path))
         delta_table.alias('old_data') \
             .merge(
@@ -31,6 +62,9 @@ def run_pipeline(spark: SparkSession, input_path: Path, output_path: Path):
         silver_df.write \
             .format('delta') \
             .save(str(output_path))
+
+    save_manifest(manifest_path, 
+                  processed_files.union(Path(p).name for p in paths))
 
 def main():
     builder = (

@@ -82,7 +82,7 @@ def run():
         start = time.perf_counter()
         bronze_to_silver(spark, RAW_DATA_DIR, SILVER_DATA_DIR, MANIFEST_PATH)
 
-        logging.info(f'silver processing completed {SILVER_DATA_DIR} in '
+        logging.info(f'silver processing completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info('starting data marts calculation')
@@ -91,7 +91,7 @@ def run():
         silver_to_gold(spark, SILVER_DATA_DIR, GOLD_DATA_DIR, 
                        SILVER_VERSION_CHECKPOINT_PATH)
 
-        logging.info(f'marts calculation completed to {GOLD_DATA_DIR} in '
+        logging.info(f'marts calculation completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
 
         if not BENCHMARK_MODE:
