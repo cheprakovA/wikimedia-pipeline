@@ -9,6 +9,7 @@ from src.transformations import (aggregate_hourly_changes, aggregate_hourly_bot_
                                  aggregate_top_edited_pages, detect_activity_spikes)
 
 from src.manifest import load_silver_version, save_silver_version
+from src.s3_storage import S3Storage
 
 
 def get_delta_version(spark: SparkSession, path: str) -> int:
@@ -20,10 +21,13 @@ def get_delta_version(spark: SparkSession, path: str) -> int:
     return latest
 
 
-def run_pipeline(spark: SparkSession, input_path: str, 
-                 output_path: str, checkpoint_path: Path):
+def run_pipeline(storage: S3Storage, 
+                 spark: SparkSession, 
+                 input_path: str, 
+                 output_path: str, 
+                 checkpoint_key: str) -> None:
     current_version = get_delta_version(spark, input_path)
-    saved_version = load_silver_version(checkpoint_path)
+    saved_version = load_silver_version(storage, checkpoint_key)
 
     if current_version == saved_version:
         gold_tables = [
@@ -72,7 +76,7 @@ def run_pipeline(spark: SparkSession, input_path: str,
             .mode('overwrite') \
             .save(f'{output_path.rstrip("/")}/activity_spikes')
 
-        save_silver_version(checkpoint_path, current_version)
+        save_silver_version(storage, checkpoint_key, current_version)
 
     finally:
         silver_df.unpersist()

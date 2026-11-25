@@ -29,16 +29,34 @@ DELTA_SNAPSHOT_PARTITIONS = get_positive_int('DELTA_SNAPSHOT_PARTITIONS', 2)
 
 BENCHMARK_MODE = getenv('BENCHMARK_MODE', 'false') == 'true'
 
-SILVER_DATA_DIR = getenv('SILVER_DATA_DIR', 'data/silver/')
+BRONZE_STREAMING_PREFIX = getenv('BRONZE_STREAMING_PREFIX', 
+                                   'data/bronze_streaming/')
 
-GOLD_DATA_DIR = getenv('GOLD_DATA_DIR', 'data/gold/')
+SILVER_DATA_PREFIX = getenv('SILVER_DATA_PREFIX', 'data/silver/')
+
+GOLD_DATA_PREFIX = getenv('GOLD_DATA_PREFIX', 'data/gold/')
 
 S3_ENDPOINT = getenv('S3_ENDPOINT', 'http://localhost:8333')
 
-MANIFEST_PATH = getenv('MANIFEST_PATH', 'data/checkpoints/bronze_to_silver.json')
+MANIFEST_KEY = getenv('MANIFEST_KEY', 'checkpoints/bronze_to_silver.json')
 
-GOLD_CHECKPOINT_PATH = getenv('GOLD_CHECKPOINT_PATH', 'data/checkpoints/silver_to_gold.json')
+GOLD_CHECKPOINT_KEY = getenv('GOLD_CHECKPOINT_KEY', 
+                              'checkpoints/silver_to_gold.json')
+
+KAFKA_BRONZE_CHECKPOINT_S3_KEY = getenv('KAFKA_BRONZE_CHECKPOINT_S3_KEY',
+                                 's3a://wikimedia/checkpoints/kafka_to_bronze')
 
 S3_BUCKET = getenv('S3_BUCKET', 'wikimedia')
 
-RAW_S3_PREFIX = getenv('RAW_S3_PREFIX', 'data/raw/')
+RAW_DATA_PREFIX = getenv('RAW_DATA_PREFIX', 'data/raw/')
+
+KAFKA_BOOTSTRAP_SERVERS = getenv('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
+
+KAFKA_TOPIC = getenv('KAFKA_TOPIC', 'wikimedia.recentchange')
+
+STREAMING_CHECKPOINT_PATH = getenv('STREAMING_CHECKPOINT_PATH', 
+                                   'checkpoints/streaming_collector.json')
+
+SILVER_DATA_S3_PATH = getenv('SILVER_DATA_S3_PATH', 's3a://wikimedia/data/silver')
+
+GOLD_DATA_S3_PATH = getenv('GOLD_DATA_S3_PATH', 's3a://wikimedia/data/gold')

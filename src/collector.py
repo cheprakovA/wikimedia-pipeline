@@ -23,6 +23,7 @@ headers = {
 def collect_data(storage: S3Storage, 
                  checkpoint_path: Path, 
                  raw_data_dir: Path, 
+                 prefix: str,
                  max_events: int = 30) -> None:
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
@@ -94,7 +95,7 @@ def collect_data(storage: S3Storage,
             logging.error(err_description)
             raise ConnectionError(err_description)
 
-    storage.upload_local_file(full_path, 'data/raw/' + full_path.name)
+    storage.upload_local_file(full_path, prefix + full_path.name)
     save_checkpoint(checkpoint_path, last_event_id)
 
     full_path.unlink()

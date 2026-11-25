@@ -8,18 +8,22 @@ services:
       SPARK_MASTER: "local[2]"
       SPARK_DRIVER_MEMORY: "1g"
       SPARK_SHUFFLE_PARTITIONS: "2"
-      AWS_ACCESS_KEY_ID: admin
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
+      BRONZE_STREAMING_DATA_DIR: s3a://wikimedia/data/bronze_streaming
       SILVER_DATA_DIR: s3a://wikimedia/data/silver
       GOLD_DATA_DIR: s3a://wikimedia/data/gold
-      MANIFEST_PATH: data/checkpoints/s3/bronze_to_silver.json
+      MANIFEST_KEY: checkpoints/bronze_to_silver.json
       GOLD_CHECKPOINT_PATH: data/checkpoints/s3/silver_to_gold.json
+      KAFKA_BRONZE_CHECKPOINT: s3a://wikimedia/checkpoints/kafka_to_bronze
+    
     volumes:
       - ./data:/app/data
       - ivy-cache:/root/.ivy2.5.2
     mem_limit: 3g
     cpus: 2
+
   history-server:
     image: wikimedia-pipeline:0.1
     command:
@@ -33,6 +37,7 @@ services:
     volumes:
       - ./data/spark-events:/app/data/spark-events:ro
     mem_limit: 1g
+
   seaweedfs:
     image: chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     environment:
@@ -44,6 +49,33 @@ services:
     volumes:
       - weed-data:/data
 
+  kafka:
+    image: apache/kafka:4.4.0
+    ports:
+      - "127.0.0.1:9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+      KAFKA_OPTS: "-XX:-UseBASE64Intrinsics"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    mem_limit: 1g
+    cpus: 1
+
 volumes:
   ivy-cache:
   weed-data:
+  kafka-data:

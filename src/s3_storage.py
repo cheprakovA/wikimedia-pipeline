@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from os import getenv
 from pathlib import Path
 from typing import Iterator
@@ -52,5 +53,23 @@ class S3Storage:
 
     def delete_object(self, key: str) -> None:
         self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def read_json(self, key: str) -> dict | None:
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey:
+            return None
+        with response['Body'] as ft:
+            content = ft.read().decode('utf-8')
+        return json.loads(content)
+
+    def write_json(self, key: str, data: dict) -> None:
+        content = json.dumps(data, indent=4)
+        self.client.put_object(
+            Bucket=self.bucket, 
+            Key=key, 
+            Body=content.encode('utf-8'),
+            ContentType='application/json'
+        )
 
 

@@ -25,8 +25,8 @@ def run_pipeline(storage: S3Storage,
                  spark: SparkSession, 
                  prefix: str, 
                  output_path: str, 
-                 manifest_path: Path) -> None:
-    processed_files = load_manifest(manifest_path)
+                 checkpoint_key: str) -> None:
+    processed_files = load_manifest(storage, checkpoint_key)
     is_delta = DeltaTable.isDeltaTable(spark, output_path)
 
     if processed_files and not is_delta:
@@ -59,4 +59,4 @@ def run_pipeline(storage: S3Storage,
             .format('delta') \
             .save(output_path)
 
-    save_manifest(manifest_path, processed_files.union(new_keys))
+    save_manifest(storage, checkpoint_key, processed_files.union(new_keys))
