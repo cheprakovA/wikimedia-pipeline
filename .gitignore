@@ -1,0 +1,4 @@
+.env
+benchmarks/baseline/
+data/
+__pycache__/
