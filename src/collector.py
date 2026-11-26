@@ -21,14 +21,23 @@ headers = {
 
 
 def collect_data(storage: S3Storage, 
-                 checkpoint_path: Path, 
+                 checkpoint_key: str, 
                  raw_data_dir: Path, 
                  prefix: str,
                  max_events: int = 30) -> None:
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = raw_data_dir / fname
-    last_event_id = load_checkpoint(checkpoint_path)
+    '''
+    Collects streaming data from Wikimedia and saves it to S3.'''
+
+    checkpoint = storage.read_json(checkpoint_key)
+
+    last_event_id = (
+        checkpoint['last_event_id']
+        if checkpoint is not None
+        else None
+    )
 
     attempts = 0
 
@@ -96,7 +105,8 @@ def collect_data(storage: S3Storage,
             raise ConnectionError(err_description)
 
     storage.upload_local_file(full_path, prefix + full_path.name)
-    save_checkpoint(checkpoint_path, last_event_id)
+    storage.write_json(checkpoint_key, 
+                       {'last_event_id': last_event_id})
 
     full_path.unlink()
     

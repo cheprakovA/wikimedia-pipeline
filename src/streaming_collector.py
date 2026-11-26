@@ -26,10 +26,14 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> No
 
     producer = create_kafka_producer(KAFKA_BOOTSTRAP_SERVERS)
     kafka_producer = KafkaEventProducer(producer, KAFKA_TOPIC)
-    last_event_id_exists = storage.read_json(checkpoint_key)
 
-    if last_event_id_exists:
-        last_event_id = last_event_id_exists.get('last_event_id')
+    checkpoint = storage.read_json(checkpoint_key)
+
+    last_event_id = (
+        checkpoint['last_event_id']
+        if checkpoint is not None
+        else None
+    )
 
     attempts = 0
     count = 0

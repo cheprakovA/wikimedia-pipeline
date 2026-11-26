@@ -11,11 +11,13 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
-      BRONZE_STREAMING_DATA_DIR: s3a://wikimedia/data/bronze_streaming
-      SILVER_DATA_DIR: s3a://wikimedia/data/silver
-      GOLD_DATA_DIR: s3a://wikimedia/data/gold
+      BRONZE_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/bronze_streaming
+      SILVER_DATA_S3_PATH: s3a://wikimedia/data/silver
+      GOLD_DATA_S3_PATH: s3a://wikimedia/data/gold
+      RAW_DATA_PREFIX: data/raw/
       MANIFEST_KEY: checkpoints/bronze_to_silver.json
-      GOLD_CHECKPOINT_PATH: data/checkpoints/s3/silver_to_gold.json
+      GOLD_CHECKPOINT_KEY: checkpoints/silver_to_gold.json
+      COLLECTOR_CHECKPOINT_KEY: checkpoints/collector.json
       KAFKA_BRONZE_CHECKPOINT: s3a://wikimedia/checkpoints/kafka_to_bronze
     
     volumes:

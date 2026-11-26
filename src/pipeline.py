@@ -25,13 +25,12 @@ from src.config import (MAX_EVENTS,
                         RAW_DATA_PREFIX,
                         SILVER_DATA_PREFIX,
                         GOLD_DATA_PREFIX,
-                        MANIFEST_PATH,
-                        GOLD_CHECKPOINT_KEY)
+                        GOLD_CHECKPOINT_KEY,
+                        COLLECTOR_CHECKPOINT_KEY,
+                        MANIFEST_KEY)
 
 
 RAW_DATA_DIR = Path('data/raw')
-COLLECTOR_CHECKPOINT_PATH = Path('data/checkpoints/collector.json')
-
 RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
@@ -73,7 +72,8 @@ def run():
         builder, 
         extra_packages=[
             'org.apache.hadoop:hadoop-aws:3.4.2',
-            'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4']
+            # 'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4'
+        ]
     ).getOrCreate()
 
     logging.info('spark configured')
@@ -86,7 +86,13 @@ def run():
             logging.info(f'collecting {MAX_EVENTS} events from wiki api')
 
             start = time.perf_counter()
-            collect_data(storage, COLLECTOR_CHECKPOINT_PATH, RAW_DATA_DIR, RAW_DATA_PREFIX, MAX_EVENTS)
+            collect_data(
+                storage, 
+                COLLECTOR_CHECKPOINT_KEY, 
+                RAW_DATA_DIR, 
+                RAW_DATA_PREFIX, 
+                MAX_EVENTS
+            )
 
             logging.info(f'collected {MAX_EVENTS} events in '
                          f'{time.perf_counter() - start:.2f} seconds')
@@ -99,7 +105,7 @@ def run():
             spark, 
             RAW_DATA_PREFIX, 
             SILVER_DATA_PREFIX, 
-            Path(MANIFEST_PATH)
+            MANIFEST_KEY
         )
 
         logging.info(f'silver processing completed in '
@@ -108,8 +114,13 @@ def run():
         logging.info('starting data marts calculation')
 
         start = time.perf_counter()
-        silver_to_gold(spark, SILVER_DATA_PREFIX, GOLD_DATA_PREFIX, 
-                       Path(GOLD_CHECKPOINT_KEY))
+        silver_to_gold(
+            storage,
+            spark, 
+            SILVER_DATA_PREFIX, 
+            GOLD_DATA_PREFIX, 
+            GOLD_CHECKPOINT_KEY
+        )
 
         logging.info(f'marts calculation completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
@@ -119,7 +130,7 @@ def run():
 
             start = time.perf_counter()
             deleted_files = cleanup_raw_files(
-                storage, RAW_DATA_PREFIX, Path(MANIFEST_PATH), RETENTION_DAYS
+                storage, RAW_DATA_PREFIX, MANIFEST_KEY, RETENTION_DAYS
             )
 
             logging.info(f'deleted {deleted_files} old files in '

@@ -43,6 +43,9 @@ MANIFEST_KEY = getenv('MANIFEST_KEY', 'checkpoints/bronze_to_silver.json')
 GOLD_CHECKPOINT_KEY = getenv('GOLD_CHECKPOINT_KEY', 
                               'checkpoints/silver_to_gold.json')
 
+COLLECTOR_CHECKPOINT_KEY = getenv('COLLECTOR_CHECKPOINT_KEY',
+                                  'checkpoints/collector.json')
+
 KAFKA_BRONZE_CHECKPOINT_S3_KEY = getenv('KAFKA_BRONZE_CHECKPOINT_S3_KEY',
                                  's3a://wikimedia/checkpoints/kafka_to_bronze')
 
