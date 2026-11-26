@@ -23,7 +23,10 @@ class KafkaEventProducer:
     def send(self, event: dict) -> None:
         key = event['wiki']
         callback = self._on_delivery
-        self.producer.produce(self.topic, value=json.dumps(event), key=key, callback=callback)
+
+        self.producer.produce(self.topic, value=json.dumps(event), 
+                              key=key, callback=callback)
+
         self.producer.poll(0)
 
     def flush(self) -> None:

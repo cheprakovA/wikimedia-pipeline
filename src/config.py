@@ -46,8 +46,11 @@ GOLD_CHECKPOINT_KEY = getenv('GOLD_CHECKPOINT_KEY',
 COLLECTOR_CHECKPOINT_KEY = getenv('COLLECTOR_CHECKPOINT_KEY',
                                   'checkpoints/collector.json')
 
-KAFKA_BRONZE_CHECKPOINT_S3_KEY = getenv('KAFKA_BRONZE_CHECKPOINT_S3_KEY',
+KAFKA_BRONZE_CHECKPOINT_S3_PATH = getenv('KAFKA_BRONZE_CHECKPOINT_S3_PATH',
                                  's3a://wikimedia/checkpoints/kafka_to_bronze')
+
+BRONZE_SILVER_CHECKPOINT_S3_PATH = getenv('BRONZE_SILVER_CHECKPOINT_S3_PATH',
+                                 's3a://wikimedia/checkpoints/bronze_to_silver')
 
 S3_BUCKET = getenv('S3_BUCKET', 'wikimedia')
 
@@ -57,8 +60,14 @@ KAFKA_BOOTSTRAP_SERVERS = getenv('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
 
 KAFKA_TOPIC = getenv('KAFKA_TOPIC', 'wikimedia.recentchange')
 
-STREAMING_CHECKPOINT_PATH = getenv('STREAMING_CHECKPOINT_PATH', 
+STREAMING_CHECKPOINT_KEY = getenv('STREAMING_CHECKPOINT_KEY', 
                                    'checkpoints/streaming_collector.json')
+
+BRONZE_STREAMING_DATA_S3_PATH = getenv('BRONZE_STREAMING_DATA_S3_PATH', 
+                                       's3a://wikimedia/data/bronze_streaming')
+
+SILVER_STREAMING_DATA_S3_PATH = getenv('SILVER_STREAMING_DATA_S3_PATH',
+                                        's3a://wikimedia/data/silver_streaming')
 
 SILVER_DATA_S3_PATH = getenv('SILVER_DATA_S3_PATH', 's3a://wikimedia/data/silver')
 
