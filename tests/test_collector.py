@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from requests.exceptions import ConnectionError
 
-from src.collector import collect_data
+from src.collector import collect
 from src.manifest import load_checkpoint
 
 
@@ -67,7 +67,7 @@ def test_mock_collector(tmp_path: Path):
 
 
         with patch('src.collector.time.sleep'):
-            collect_data(checkpoint_path, tmp_path, 5)
+            collect(checkpoint_path, tmp_path, 5)
     
         assert mock_get.call_count == 2
 
@@ -110,11 +110,11 @@ def test_checkpoint(tmp_path: Path):
         ]
 
         with patch('src.collector.time.sleep'):
-            collect_data(checkpoint_path, tmp_path, 2)
+            collect(checkpoint_path, tmp_path, 2)
             first_call = mock_get.call_args_list[0]
             assert first_call.kwargs['headers'].get('Last-Event-ID') == None
             
-            collect_data(checkpoint_path, tmp_path, 3)
+            collect(checkpoint_path, tmp_path, 3)
             second_call = mock_get.call_args_list[1]
             assert second_call.kwargs['headers']['Last-Event-ID'] == '567'
 

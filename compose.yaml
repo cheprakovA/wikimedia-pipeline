@@ -11,6 +11,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       BRONZE_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/bronze_streaming
       SILVER_DATA_S3_PATH: s3a://wikimedia/data/silver
       GOLD_DATA_S3_PATH: s3a://wikimedia/data/gold
@@ -18,7 +19,12 @@ services:
       MANIFEST_KEY: checkpoints/bronze_to_silver.json
       GOLD_CHECKPOINT_KEY: checkpoints/silver_to_gold.json
       COLLECTOR_CHECKPOINT_KEY: checkpoints/collector.json
-      KAFKA_BRONZE_CHECKPOINT: s3a://wikimedia/checkpoints/kafka_to_bronze
+      KAFKA_BRONZE_CHECKPOINT_S3_PATH: s3a://wikimedia/checkpoints/kafka_to_bronze
+      HOURLY_CHANGES_CHECKPOINT_S3_PATH: s3a://wikimedia/checkpoints/silver_to_gold_v2
+      SILVER_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/silver_streaming
+      GOLD_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/gold_streaming
+      BRONZE_SILVER_CHECKPOINT_S3_PATH: s3a://wikimedia/checkpoints/bronze_to_silver
+      STREAMING_COLLECTOR_CHECKPOINT_KEY: checkpoints/streaming_collector.json
     
     volumes:
       - ./data:/app/data

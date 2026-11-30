@@ -1,5 +1,9 @@
 import json
 from pathlib import Path
+from typing import Any
+
+from delta import DeltaTable
+from pyspark.sql import SparkSession
 
 from src.s3_storage import S3Storage
 
@@ -34,22 +38,37 @@ def load_manifest(storage: S3Storage,
 def save_manifest(storage: S3Storage, 
                   checkpoint_key: str, 
                   processed_files: set[str]) -> None:
-    processed_files_ = sorted(processed_files)
+    storage.write_json(
+        checkpoint_key, 
+        {'processed_files': sorted(processed_files)}
+    )
 
-    storage.write_json(checkpoint_key, 
-                       {'processed_files': processed_files_})
 
-
-def load_silver_version(storage: S3Storage, 
-                        checkpoint_key: str) -> int | None:
+def load_source_version(storage: S3Storage, 
+                        checkpoint_key: str) -> tuple[int, dict[str, Any]] | None:
     data = storage.read_json(checkpoint_key)
     if data is not None:
-        return data['silver_version']
+        return (
+            data['source_version']
+            if 'source_version' in data
+            else data['silver_version'],
+            data.get('params', {})
+        )
     return None
 
 
-def save_silver_version(storage: S3Storage, 
+def save_source_version(storage: S3Storage, 
                         checkpoint_key: str, 
-                        version: int) -> None:
+                        version: int,
+                        **saved_params) -> None:
     storage.write_json(checkpoint_key, 
-                       {'silver_version': version})
+                       {'source_version': version, 'params': saved_params})
+
+
+def get_delta_version(spark: SparkSession, path: str) -> int:
+    latest = DeltaTable.forPath(spark, path) \
+        .history(1) \
+        .select('version') \
+        .first()[0]
+
+    return latest

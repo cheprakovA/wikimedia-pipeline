@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from src.bronze_to_silver import run_pipeline as bts_pipeline
 from src.silver_to_gold import run_pipeline as stg_pipeline
-from src.manifest import load_silver_version
+from src.manifest import load_source_version
 
 
 def test_delta_write_read(spark: SparkSession, tmp_path: Path):
@@ -82,7 +82,7 @@ def test_gold_skipped_when_version_unchanged(spark: SparkSession, tmp_path: Path
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
 
-    assert load_silver_version(checkpoint_path) == 0
+    assert load_source_version(checkpoint_path) == 0
 
     with patch('src.silver_to_gold.aggregate_hourly_changes') as mock_aggregate:
         stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
@@ -104,7 +104,7 @@ def test_gold_recalculated_when_version_changed(spark: SparkSession, tmp_path: P
 
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
 
-    assert load_silver_version(checkpoint_path) == 1
+    assert load_source_version(checkpoint_path) == 1
 
     hourly_df = spark.read.format('delta').load(
         output_dir.rstrip('/') + '/hourly_changes'
@@ -125,5 +125,5 @@ def test_gold_recalculated_when_mart_missing(spark: SparkSession, tmp_path: Path
     stg_pipeline(spark, silver_path, output_dir, checkpoint_path)
 
     assert DeltaTable.isDeltaTable(spark, output_dir.rstrip('/') + '/hourly_changes')
-    assert load_silver_version(checkpoint_path) == 0
+    assert load_source_version(checkpoint_path) == 0
 

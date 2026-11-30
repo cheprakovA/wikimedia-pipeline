@@ -33,12 +33,12 @@ BRONZE_SCHEMA = StructType([
 
 
 def process_batch(batch_df: DataFrame, batch_id: int,
-                  spark: SparkSession, output_path: str) -> None:
-    is_delta = DeltaTable.isDeltaTable(spark, output_path)
+                  spark: SparkSession, silver_path: str) -> None:
+    is_delta = DeltaTable.isDeltaTable(spark, silver_path)
     silver_df = transform_bronze_to_silver(batch_df)
 
     if is_delta:
-        delta_table = DeltaTable.forPath(spark, output_path)
+        delta_table = DeltaTable.forPath(spark, silver_path)
         delta_table.alias('old_data') \
             .merge(
                 silver_df.alias('new_data'), 
@@ -49,23 +49,23 @@ def process_batch(batch_df: DataFrame, batch_id: int,
     else:
         silver_df.write \
             .format('delta') \
-            .save(output_path)
+            .save(silver_path)
 
 
-def run_pipeline(spark, 
+def run_pipeline(spark: SparkSession, 
                  checkpoint_path: str, 
-                 input_path: str, 
-                 output_path: str) -> None:
+                 bronze_path: str, 
+                 silver_path: str) -> None:
     df = spark.readStream \
         .format('delta') \
-        .load(input_path)
+        .load(bronze_path)
 
     df = df.withColumn('extracted_data', from_json('raw_json', BRONZE_SCHEMA)) \
         .select('extracted_data.*')
 
     query = df.writeStream \
         .foreachBatch(
-            lambda df, batch_id: process_batch(df, batch_id, spark, output_path)
+            lambda df, batch_id: process_batch(df, batch_id, spark, silver_path)
         ) \
         .trigger(availableNow=True) \
         .option('checkpointLocation', checkpoint_path) \

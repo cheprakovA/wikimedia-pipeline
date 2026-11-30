@@ -1,6 +1,8 @@
 from pyspark.sql import DataFrame, Window
-from pyspark.sql.functions import asc, avg, coalesce, col, count, date_trunc, desc, from_unixtime, lit, trim, when, sum, row_number
-from pyspark.sql.functions.builtin import countDistinct
+from pyspark.sql.functions import (asc, avg, coalesce, col, 
+                                   count, date_trunc, 
+                                   desc, from_unixtime, lit, 
+                                   trim, when, sum, row_number)
 
 
 def transform_bronze_to_silver(bronze_df: DataFrame) -> DataFrame:
@@ -53,13 +55,13 @@ def aggregate_hourly_bot_activity(silver_df: DataFrame) -> DataFrame:
     return aggregated
 
 
-def aggregate_top_edited_pages(silver_df: DataFrame, top_n=10):
+def aggregate_top_edited_pages(silver_df: DataFrame, top_n: int = 10) -> DataFrame:
     window = Window \
         .partitionBy('wiki') \
         .orderBy(desc('edit_count'), asc('title'))
     
     aggregated = silver_df \
-        .filter(col('type') == 'edit') \
+        .where(col('type') == 'edit') \
         .groupBy(col('wiki'), col('title')) \
         .agg(count('*').alias('edit_count')) \
         .withColumn('rank', row_number().over(window)) \
@@ -73,9 +75,16 @@ def detect_activity_spikes(hourly_df: DataFrame) -> DataFrame:
         .partitionBy(col('wiki')) \
         .orderBy(col('hour')) \
         .rowsBetween(-3, -1)
+
     aggregated = hourly_df \
         .withColumn('avg_previous', avg('event_count').over(window)) \
-        .withColumn('is_spike', coalesce(col('event_count') > 2 * col('avg_previous'), lit(False)))
+        .withColumn(
+            'is_spike', 
+            coalesce(
+                col('event_count') > 2 * col('avg_previous'), 
+                lit(False)
+            )
+        )
 
     return aggregated
         

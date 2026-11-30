@@ -2,6 +2,7 @@ from pyspark.sql import DataFrame, SparkSession
 
 from src.config import KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
 
+
 def run_pipeline(spark: SparkSession, bronze_path: str, checkpoint_path: str) -> None:
     '''
     Reads streaming data from Kafka and writes it to a Delta table in the bronze layer.

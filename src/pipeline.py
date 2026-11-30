@@ -6,14 +6,15 @@ import time
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
 
-from src.collector import collect_data
+from src.collector import collect
 from src.bronze_to_silver import run_pipeline as bronze_to_silver
 from src.silver_to_gold import run_pipeline as silver_to_gold
 from src.retention import cleanup_raw_files
 
 from src.s3_storage import S3Storage, create_s3_client
 
-from src.config import (MAX_EVENTS, 
+from src.config import (TOP_RANK_N,
+                        MAX_EVENTS, 
                         SPARK_MASTER, 
                         SPARK_DRIVER_MEMORY, 
                         SPARK_SHUFFLE_PARTITIONS,
@@ -23,8 +24,8 @@ from src.config import (MAX_EVENTS,
                         S3_ENDPOINT,
                         S3_BUCKET,
                         RAW_DATA_PREFIX,
-                        SILVER_DATA_PREFIX,
-                        GOLD_DATA_PREFIX,
+                        SILVER_DATA_S3_PATH,
+                        GOLD_DATA_S3_PATH,
                         GOLD_CHECKPOINT_KEY,
                         COLLECTOR_CHECKPOINT_KEY,
                         MANIFEST_KEY)
@@ -72,7 +73,6 @@ def run():
         builder, 
         extra_packages=[
             'org.apache.hadoop:hadoop-aws:3.4.2',
-            # 'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4'
         ]
     ).getOrCreate()
 
@@ -86,7 +86,7 @@ def run():
             logging.info(f'collecting {MAX_EVENTS} events from wiki api')
 
             start = time.perf_counter()
-            collect_data(
+            collect(
                 storage, 
                 COLLECTOR_CHECKPOINT_KEY, 
                 RAW_DATA_DIR, 
@@ -104,7 +104,7 @@ def run():
             storage, 
             spark, 
             RAW_DATA_PREFIX, 
-            SILVER_DATA_PREFIX, 
+            SILVER_DATA_S3_PATH, 
             MANIFEST_KEY
         )
 
@@ -117,9 +117,10 @@ def run():
         silver_to_gold(
             storage,
             spark, 
-            SILVER_DATA_PREFIX, 
-            GOLD_DATA_PREFIX, 
-            GOLD_CHECKPOINT_KEY
+            SILVER_DATA_S3_PATH, 
+            GOLD_DATA_S3_PATH, 
+            GOLD_CHECKPOINT_KEY,
+            top_n=TOP_RANK_N
         )
 
         logging.info(f'marts calculation completed in '

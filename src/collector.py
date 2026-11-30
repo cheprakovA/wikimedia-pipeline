@@ -20,11 +20,11 @@ headers = {
 }
 
 
-def collect_data(storage: S3Storage, 
-                 checkpoint_key: str, 
-                 raw_data_dir: Path, 
-                 prefix: str,
-                 max_events: int = 30) -> None:
+def collect(storage: S3Storage, 
+            checkpoint_key: str, 
+            raw_data_dir: Path, 
+            prefix: str,
+            max_events: int = 30) -> None:
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = raw_data_dir / fname
