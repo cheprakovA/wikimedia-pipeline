@@ -87,3 +87,6 @@ All items below are pending; existing local tests must be adapted to the new int
 - Unit tests must not access production buckets or checkpoints; use mocks/Stubber and temporary paths. Keep real SeaweedFS tests opt-in.
 - Independent Top-N validation using synthetic data with known expected results.
 - Verify ranking, tie-breaking, missing rows and duplicates.
+- Verify physical file deletion by Delta VACUUM.
+- Verify mutual exclusion between maintenance and ingestion.
+- Verify VACUUM protection against an existing lagging checkpoint.
