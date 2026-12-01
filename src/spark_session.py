@@ -62,5 +62,12 @@ def create_spark_session(
         builder, 
         extra_packages=packages
     ).getOrCreate()
+    
+    jvm = spark.sparkContext._jvm
+
+    jvm.org.apache.logging.log4j.core.config.Configurator.setLevel(
+        'org.apache.spark.sql.execution.streaming.ChecksumCheckpointFileManager',
+        jvm.org.apache.logging.log4j.Level.ERROR
+    )
 
     return spark

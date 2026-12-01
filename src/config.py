@@ -29,6 +29,8 @@ SPARK_DRIVER_MEMORY = getenv('SPARK_DRIVER_MEMORY', '1g')
 
 SPARK_SHUFFLE_PARTITIONS = get_positive_int('SPARK_SHUFFLE_PARTITIONS', 2)
 
+SPARK_EVENT_LOG_DIR = getenv('SPARK_EVENT_LOG_DIR', 'file:///app/data/spark-events')
+
 DELTA_SNAPSHOT_PARTITIONS = get_positive_int('DELTA_SNAPSHOT_PARTITIONS', 2)
 
 BENCHMARK_MODE = getenv('BENCHMARK_MODE', 'false') == 'true'
@@ -82,8 +84,10 @@ KAFKA_BOOTSTRAP_SERVERS = getenv('KAFKA_BOOTSTRAP_SERVERS', 'localhost:9092')
 
 KAFKA_TOPIC = getenv('KAFKA_TOPIC', 'wikimedia.recentchange')
 
-STREAMING_COLLECTOR_CHECKPOINT_KEY = getenv('STREAMING_COLLECTOR_CHECKPOINT_KEY', 
-                                            'checkpoints/streaming_collector.json')
+STREAMING_COLLECTOR_CHECKPOINT_KEY = getenv(
+    'STREAMING_COLLECTOR_CHECKPOINT_KEY', 
+    'checkpoints/streaming_collector.json'
+)
 
 TOP_EDITED_PAGES_CHECKPOINT_KEY = getenv(
     'TOP_EDITED_PAGES_CHECKPOINT_KEY',

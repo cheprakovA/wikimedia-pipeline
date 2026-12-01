@@ -1,5 +1,6 @@
 from ast import literal_eval
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 
 from delta import DeltaTable
@@ -163,3 +164,110 @@ def cleanup_silver_table(
     
     delta_table = DeltaTable.forPath(spark, table_path)
     delta_table.delete(condition)
+
+
+def vacuum_delta_table(
+    spark: SparkSession,
+    table_path: str
+) -> None:
+    if not DeltaTable.isDeltaTable(spark, table_path):
+        raise ValueError(f'{table_path} is not a Delta table')
+    
+    delta_table = DeltaTable.forPath(spark, table_path)
+    delta_table.vacuum()
+
+    logging.info(f'vacuum completed for {table_path}')
+
+
+def get_last_committed_batch_id(
+    spark: SparkSession,
+    checkpoint_path: str
+) -> int | None:
+    hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
+    jvm = spark.sparkContext._jvm
+
+    commit_path = jvm.org.apache.hadoop.fs.Path(f'{checkpoint_path}/commits')
+
+    fs = commit_path.getFileSystem(hadoop_conf)
+
+    if not fs.exists(commit_path):
+        return None
+
+    status_list = fs.listStatus(commit_path)
+
+    batch_ids = [
+        int(status.getPath().getName())
+        for status in status_list
+        if status.isFile() and status.getPath().getName().isdigit()
+    ]
+
+    return max(batch_ids) if batch_ids else None
+
+
+def read_committed_offset(
+    spark: SparkSession,
+    checkpoint_path: str
+) -> str | None:
+    hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
+    jvm = spark.sparkContext._jvm
+
+    batch_id = get_last_committed_batch_id(spark, checkpoint_path)
+
+    if batch_id is None:
+        return None
+
+    offset_path = jvm.org.apache.hadoop.fs.Path(
+        f'{checkpoint_path}/offsets/{batch_id}'
+    )
+
+    fs = offset_path.getFileSystem(hadoop_conf)
+
+    if not fs.exists(offset_path):
+        return None
+
+    stream = fs.open(offset_path)
+
+    try:
+        offset_str = jvm.org.apache.commons.io.IOUtils.toString(
+            stream, 'UTF-8'
+        ).strip()
+    finally:
+        stream.close()
+
+    return offset_str if offset_str else None
+
+
+def parse_delta_offset(offset_str: str) -> dict:
+    offset_data = offset_str.splitlines()
+
+    if len(offset_data) != 3 or offset_data[0] != 'v1':
+        raise ValueError('invalid offset format')
+
+    offset_data = offset_data[2].strip()
+    return json.loads(offset_data)
+
+
+def is_checkpoint_fully_consumed(
+    spark: SparkSession,
+    source_path: str,
+    checkpoint_path: str
+) -> bool:
+    offset_str = read_committed_offset(spark, checkpoint_path)
+
+    if offset_str is None:
+        return False
+
+    offset_data = parse_delta_offset(offset_str)
+
+    source_id = DeltaTable.forPath(spark, source_path) \
+            .detail().select('id').first()[0]
+        
+    source_version = get_delta_version(spark, source_path)
+
+    is_consumed = (
+        offset_data['isStartingVersion'] is False
+            and offset_data['reservoirVersion'] > source_version
+            and offset_data['reservoirId'] == source_id
+    )
+
+    return is_consumed

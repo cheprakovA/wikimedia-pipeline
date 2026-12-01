@@ -25,11 +25,13 @@ def collect(storage: S3Storage,
             raw_data_dir: Path, 
             prefix: str,
             max_events: int = 30) -> None:
+    '''
+    Collects streaming data from Wikimedia and saves it to S3.
+    '''
+    
     dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = raw_data_dir / fname
-    '''
-    Collects streaming data from Wikimedia and saves it to S3.'''
 
     checkpoint = storage.read_json(checkpoint_key)
 
