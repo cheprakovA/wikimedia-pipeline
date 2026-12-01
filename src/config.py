@@ -15,6 +15,8 @@ def get_positive_int(name: str, default: int) -> int:
     return env_var
 
 
+SPIKE_HISTORY_SIZE = get_positive_int('SPIKE_HISTORY_SIZE', 3)
+
 TOP_RANK_N = get_positive_int('TOP_RANK_N', 10)
 
 MAX_EVENTS = get_positive_int('MAX_EVENTS', 30)

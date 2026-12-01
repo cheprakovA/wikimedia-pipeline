@@ -7,38 +7,45 @@ from pyspark.sql import SparkSession
 from src.streaming_collector import collect
 from src.kafka_to_bronze import run_pipeline as kafka_to_bronze
 from src.streaming_bronze_to_silver import run_pipeline as bronze_to_silver
-from src.streaming_silver_to_gold import (run_pipeline as silver_to_gold,
-                                          aggregate_hourly_changes,
-                                          aggregate_hourly_bot_activity,
-                                          aggregate_page_edit_counts,
-                                          run_batch_mart,
-                                          rank_top_edited_pages,
-                                          detect_activity_spikes)
-from src.retention import cleanup_raw_files
-
+from src.streaming_silver_to_gold import (
+    run_pipeline as silver_to_gold,
+    aggregate_hourly_changes,
+    aggregate_hourly_bot_activity,
+    aggregate_page_edit_counts,
+    run_batch_mart,
+    rank_top_edited_pages,
+    detect_activity_spikes
+)
+from src.retention import (
+    cleanup_delta_table, 
+    cleanup_hourly_changes, 
+    cleanup_silver_table
+)
 from src.s3_storage import S3Storage, create_s3_client
-
-from src.config import (TOP_RANK_N,
-                        MAX_EVENTS, 
-                        SPARK_MASTER, 
-                        SPARK_DRIVER_MEMORY, 
-                        SPARK_SHUFFLE_PARTITIONS,
-                        RETENTION_DAYS,
-                        DELTA_SNAPSHOT_PARTITIONS,
-                        BENCHMARK_MODE,
-                        S3_ENDPOINT,
-                        S3_BUCKET,
-                        STREAMING_COLLECTOR_CHECKPOINT_KEY,
-                        TOP_EDITED_PAGES_CHECKPOINT_KEY,
-                        ACTIVITY_SPIKES_CHECKPOINT_KEY,
-                        BRONZE_STREAMING_DATA_S3_PATH,
-                        SILVER_STREAMING_DATA_S3_PATH,
-                        GOLD_STREAMING_DATA_S3_PATH,
-                        KAFKA_BRONZE_CHECKPOINT_S3_PATH,
-                        BRONZE_SILVER_CHECKPOINT_S3_PATH,
-                        HOURLY_CHANGES_CHECKPOINT_S3_PATH,
-                        HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
-                        PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,)
+from src.config import (
+    SPIKE_HISTORY_SIZE,
+    TOP_RANK_N,
+    MAX_EVENTS, 
+    SPARK_MASTER, 
+    SPARK_DRIVER_MEMORY, 
+    SPARK_SHUFFLE_PARTITIONS,
+    RETENTION_DAYS,
+    DELTA_SNAPSHOT_PARTITIONS,
+    BENCHMARK_MODE,
+    S3_ENDPOINT,
+    S3_BUCKET,
+    STREAMING_COLLECTOR_CHECKPOINT_KEY,
+    TOP_EDITED_PAGES_CHECKPOINT_KEY,
+    ACTIVITY_SPIKES_CHECKPOINT_KEY,
+    BRONZE_STREAMING_DATA_S3_PATH,
+    SILVER_STREAMING_DATA_S3_PATH,
+    GOLD_STREAMING_DATA_S3_PATH,
+    KAFKA_BRONZE_CHECKPOINT_S3_PATH,
+    BRONZE_SILVER_CHECKPOINT_S3_PATH,
+    HOURLY_CHANGES_CHECKPOINT_S3_PATH,
+    HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
+    PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH
+)
 
 
 logging.basicConfig(
@@ -89,7 +96,6 @@ def run():
     logging.info('spark configured')
 
     try:
-        
         client = create_s3_client()
         storage = S3Storage(client, S3_BUCKET)
 
@@ -119,11 +125,11 @@ def run():
                      f'{time.perf_counter() - start:.2f} seconds')
 
         start = time.perf_counter()
-        bronze_to_silver(
+        bronze_is_consumed = bronze_to_silver(
             spark=spark, 
-            checkpoint_path=BRONZE_SILVER_CHECKPOINT_S3_PATH,
             bronze_path=BRONZE_STREAMING_DATA_S3_PATH, 
             silver_path=SILVER_STREAMING_DATA_S3_PATH, 
+            checkpoint_path=BRONZE_SILVER_CHECKPOINT_S3_PATH
         )
 
         logging.info(f'bronze -> silver processing completed in '
@@ -141,7 +147,7 @@ def run():
         logging.info('starting hourly changes calculation')
 
         start = time.perf_counter()
-        silver_to_gold(
+        hourly_changes_watermark, hourly_changes_fully_consumed = silver_to_gold(
             spark=spark, 
             checkpoint_path=HOURLY_CHANGES_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -156,7 +162,7 @@ def run():
         logging.info('starting hourly bot activity calculation')
         
         start = time.perf_counter()
-        silver_to_gold(
+        hourly_bot_activity_watermark, hourly_bot_activity_fully_consumed = silver_to_gold(
             spark=spark, 
             checkpoint_path=HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -171,7 +177,7 @@ def run():
         logging.info('starting page edit count calculation')
                 
         start = time.perf_counter()
-        silver_to_gold(
+        page_edit_counts_watermark, page_edit_counts_fully_consumed = silver_to_gold(
             spark=spark, 
             checkpoint_path=PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -208,7 +214,8 @@ def run():
             input_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_changes',
             output_path=GOLD_STREAMING_DATA_S3_PATH + '/detect_activity_spikes',
             checkpoint_key=ACTIVITY_SPIKES_CHECKPOINT_KEY,
-            transformation_function=detect_activity_spikes
+            transformation_function=detect_activity_spikes,
+            history_size=SPIKE_HISTORY_SIZE
         )
 
         logging.info(f'activity spikes calculation completed in '
@@ -217,16 +224,115 @@ def run():
         logging.info(f'marts calculation completed in '
                      f'{time.perf_counter() - start_data_marts:.2f} seconds')
 
-        # if not BENCHMARK_MODE:
-        #     logging.info('starting cleanup')
+        if bronze_is_consumed and not BENCHMARK_MODE:
+            logging.info('starting bronze cleanup')
+            
+            start = time.perf_counter()
+            cleanup_delta_table(
+                spark=spark, 
+                table_path=BRONZE_STREAMING_DATA_S3_PATH, 
+                timestamp_column='kafka_timestamp',
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'bronze cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
 
-        #     start = time.perf_counter()
-        #     deleted_files = cleanup_raw_files(
-        #         storage, RAW_DATA_PREFIX, MANIFEST_KEY, RETENTION_DAYS
-        #     )
+        if (
+            hourly_changes_fully_consumed and
+            hourly_bot_activity_fully_consumed and
+            page_edit_counts_fully_consumed and
+            hourly_changes_watermark is not None and
+            hourly_bot_activity_watermark is not None and
+            page_edit_counts_watermark is not None and
+            not BENCHMARK_MODE
+        ):
+            logging.info('starting silver cleanup')
 
-        #     logging.info(f'deleted {deleted_files} old files in '
-        #                  f'{time.perf_counter() - start:.2f} seconds')
+            min_watermark = min(
+                hourly_changes_watermark, 
+                hourly_bot_activity_watermark, 
+                page_edit_counts_watermark
+            )
+            
+            start = time.perf_counter()
+            cleanup_silver_table(
+                spark=spark, 
+                table_path=SILVER_STREAMING_DATA_S3_PATH, 
+                timestamp_column='event_timestamp',
+                min_watermark=min_watermark,
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'silver cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+        if hourly_bot_activity_watermark is not None and not BENCHMARK_MODE:
+            logging.info('starting hourly bot activity cleanup')
+            
+            start = time.perf_counter()
+            cleanup_delta_table(
+                spark=spark, 
+                table_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_bot_activity', 
+                timestamp_column='window.start',
+                watermark=hourly_bot_activity_watermark,
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'hourly bot activity cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+        
+        if page_edit_counts_watermark is not None and not BENCHMARK_MODE:
+            logging.info('starting page edit counts cleanup')
+            
+            start = time.perf_counter()
+            cleanup_delta_table(
+                spark=spark, 
+                table_path=GOLD_STREAMING_DATA_S3_PATH + '/page_edit_counts', 
+                timestamp_column='window.start',
+                watermark=page_edit_counts_watermark,
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'page edit counts cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+        if not BENCHMARK_MODE:
+            logging.info('starting activity spikes cleanup')
+
+            start = time.perf_counter()
+            cleanup_delta_table(
+                spark=spark, 
+                table_path=GOLD_STREAMING_DATA_S3_PATH + '/detect_activity_spikes', 
+                timestamp_column='window.start',
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'activity spikes cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+            logging.info('starting top edited pages cleanup')
+            
+            start = time.perf_counter()
+            cleanup_delta_table(
+                spark=spark, 
+                table_path=GOLD_STREAMING_DATA_S3_PATH + '/top_edited_pages', 
+                timestamp_column='window.start',
+                retention_days=RETENTION_DAYS
+            )
+            logging.info(f'top edited pages cleanup completed in '
+                        f'{time.perf_counter() - start:.2f} seconds')
+
+        if hourly_changes_watermark is not None and not BENCHMARK_MODE:
+            logging.info('starting hourly changes cleanup')
+
+            start = time.perf_counter()
+            cleanup_hourly_changes(
+                spark=spark, 
+                table_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_changes', 
+                watermark=hourly_changes_watermark,
+                retention_days=RETENTION_DAYS,
+                history_size=SPIKE_HISTORY_SIZE
+            )
+
+            logging.info(f'hourly changes cleanup completed in '
+                         f'{time.perf_counter() - start:.2f} seconds')
 
     except Exception:
         logging.exception('pipeline failed')

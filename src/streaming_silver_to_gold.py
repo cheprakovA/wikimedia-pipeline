@@ -1,3 +1,4 @@
+from datetime import datetime
 import logging
 from typing import Callable
 
@@ -10,6 +11,7 @@ from src.s3_storage import S3Storage
 from src.manifest import (get_delta_version, 
                           load_source_version, 
                           save_source_version)
+from src.retention import is_source_fully_consumed
 
 
 def run_batch_mart(
@@ -30,12 +32,12 @@ def run_batch_mart(
             and kwargs == params
             and DeltaTable.isDeltaTable(spark, output_path)):
 
-        logging.info('silver version unchanged; '
+        logging.info('source version and parameters unchanged; '
                      f'skipping {output_path} calculation')
         return
     
     transformation_function(spark, input_path, output_path, **kwargs)
-    save_source_version(storage, checkpoint_key, current_version)
+    save_source_version(storage, checkpoint_key, current_version, **kwargs)
 
 
 def process_batch(batch_df: DataFrame, 
@@ -118,11 +120,12 @@ def rank_top_edited_pages(spark: SparkSession,
 
 def detect_activity_spikes(spark: SparkSession, 
                           input_path: str,
-                          output_path: str) -> None:
+                          output_path: str,
+                          history_size: int = 3) -> None:
     window = Window \
         .partitionBy('wiki') \
         .orderBy('window.start') \
-        .rowsBetween(-3, -1)
+        .rowsBetween(-history_size, -1)
 
     df = spark.read \
         .format('delta') \
@@ -147,13 +150,14 @@ def run_pipeline(spark: SparkSession,
                  silver_path: str, 
                  gold_path: str,
                  aggregation_function: Callable[[DataFrame], DataFrame],
-                 merge_condition: str) -> None:
+                 merge_condition: str) -> tuple[datetime | None, bool]:
     '''
     Run the streaming pipeline from silver to gold.
     '''
 
     silver_df = spark.readStream \
         .format('delta') \
+        .option('skipChangeCommits', 'true') \
         .load(silver_path) \
         .withWatermark('event_timestamp', '10 minutes')
 
@@ -171,3 +175,22 @@ def run_pipeline(spark: SparkSession,
         .start()
 
     query.awaitTermination()
+
+    fully_consumed = is_source_fully_consumed(
+        spark=spark,
+        query=query,
+        source_path=silver_path,
+        checkpoint_path=checkpoint_path
+    )
+
+    progress = query.lastProgress
+
+    if progress is None:
+        return None, fully_consumed
+
+    watermark = progress.get('eventTime', {}).get('watermark')
+
+    if watermark is None:
+        return None, fully_consumed
+    
+    return datetime.fromisoformat(watermark), fully_consumed

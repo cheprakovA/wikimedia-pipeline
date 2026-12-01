@@ -1,3 +1,5 @@
+from ast import literal_eval
+import json
 import logging
 
 from delta import DeltaTable
@@ -9,6 +11,7 @@ from pyspark.sql.types import (BooleanType,
                                StructField, 
                                StructType)
 
+from src.retention import is_source_fully_consumed
 from src.transformations import transform_bronze_to_silver
 
 logging.basicConfig(
@@ -52,12 +55,13 @@ def process_batch(batch_df: DataFrame, batch_id: int,
             .save(silver_path)
 
 
-def run_pipeline(spark: SparkSession, 
-                 checkpoint_path: str, 
+def run_pipeline(spark: SparkSession,
                  bronze_path: str, 
-                 silver_path: str) -> None:
+                 silver_path: str,
+                 checkpoint_path: str) -> bool:
     df = spark.readStream \
         .format('delta') \
+        .option('skipChangeCommits', 'true') \
         .load(bronze_path)
 
     df = df.withColumn('extracted_data', from_json('raw_json', BRONZE_SCHEMA)) \
@@ -72,3 +76,12 @@ def run_pipeline(spark: SparkSession,
         .start()
     
     query.awaitTermination()
+
+    return is_source_fully_consumed(
+        spark=spark,
+        query=query,
+        source_path=bronze_path,
+        checkpoint_path=checkpoint_path
+    )
+
+    

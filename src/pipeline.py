@@ -13,7 +13,8 @@ from src.retention import cleanup_raw_files
 
 from src.s3_storage import S3Storage, create_s3_client
 
-from src.config import (TOP_RANK_N,
+from src.config import (SPIKE_HISTORY_SIZE,
+                        TOP_RANK_N,
                         MAX_EVENTS, 
                         SPARK_MASTER, 
                         SPARK_DRIVER_MEMORY, 
@@ -78,20 +79,20 @@ def run():
 
     logging.info('spark configured')
 
-    client = create_s3_client()
-    storage = S3Storage(client, S3_BUCKET)
-
     try:
+        client = create_s3_client()
+        storage = S3Storage(client, S3_BUCKET)
+        
         if not BENCHMARK_MODE:
             logging.info(f'collecting {MAX_EVENTS} events from wiki api')
 
             start = time.perf_counter()
             collect(
-                storage, 
-                COLLECTOR_CHECKPOINT_KEY, 
-                RAW_DATA_DIR, 
-                RAW_DATA_PREFIX, 
-                MAX_EVENTS
+                storage=storage, 
+                checkpoint_key=COLLECTOR_CHECKPOINT_KEY, 
+                raw_data_dir=RAW_DATA_DIR, 
+                prefix=RAW_DATA_PREFIX, 
+                max_events=MAX_EVENTS
             )
 
             logging.info(f'collected {MAX_EVENTS} events in '
@@ -101,11 +102,11 @@ def run():
 
         start = time.perf_counter()
         bronze_to_silver(
-            storage, 
-            spark, 
-            RAW_DATA_PREFIX, 
-            SILVER_DATA_S3_PATH, 
-            MANIFEST_KEY
+            storage=storage, 
+            spark=spark, 
+            input_path=RAW_DATA_PREFIX, 
+            output_path=SILVER_DATA_S3_PATH, 
+            checkpoint_key=MANIFEST_KEY
         )
 
         logging.info(f'silver processing completed in '
@@ -115,11 +116,12 @@ def run():
 
         start = time.perf_counter()
         silver_to_gold(
-            storage,
-            spark, 
-            SILVER_DATA_S3_PATH, 
-            GOLD_DATA_S3_PATH, 
-            GOLD_CHECKPOINT_KEY,
+            storage=storage,
+            spark=spark, 
+            input_path=SILVER_DATA_S3_PATH, 
+            output_path=GOLD_DATA_S3_PATH, 
+            checkpoint_key=GOLD_CHECKPOINT_KEY,
+            history_size=SPIKE_HISTORY_SIZE,
             top_n=TOP_RANK_N
         )
 

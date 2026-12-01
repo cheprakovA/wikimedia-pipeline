@@ -85,3 +85,5 @@ All items below are pending; existing local tests must be adapted to the new int
 - Gold checkpoint can be stale after a partial rebuild at the same Silver version; invalidate before rebuilding or track completion explicitly.
 - Manifest growth and Silver/Delta retention remain unresolved. Do not prune manifest entries before confirmed object deletion.
 - Unit tests must not access production buckets or checkpoints; use mocks/Stubber and temporary paths. Keep real SeaweedFS tests opt-in.
+- Independent Top-N validation using synthetic data with known expected results.
+- Verify ranking, tie-breaking, missing rows and duplicates.

@@ -70,11 +70,12 @@ def aggregate_top_edited_pages(silver_df: DataFrame, top_n: int = 10) -> DataFra
     return aggregated
 
 
-def detect_activity_spikes(hourly_df: DataFrame) -> DataFrame:
+def detect_activity_spikes(hourly_df: DataFrame, 
+                           history_size: int = 3) -> DataFrame:
     window = Window \
         .partitionBy(col('wiki')) \
         .orderBy(col('hour')) \
-        .rowsBetween(-3, -1)
+        .rowsBetween(-history_size, -1)
 
     aggregated = hourly_df \
         .withColumn('avg_previous', avg('event_count').over(window)) \

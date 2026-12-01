@@ -23,7 +23,7 @@ BRONZE_SCHEMA = StructType([
 
 def run_pipeline(storage: S3Storage, 
                  spark: SparkSession, 
-                 prefix: str, 
+                 input_path: str, 
                  output_path: str, 
                  checkpoint_key: str) -> None:
     processed_files = load_manifest(storage, checkpoint_key)
@@ -33,13 +33,13 @@ def run_pipeline(storage: S3Storage,
         raise RuntimeError('manifest contains processed files, ' 
                            'but Silver table is missing')
 
-    new_keys = [key for key, _ in storage.list_objects(prefix)
+    new_keys = [key for key, _ in storage.list_objects(input_path)
                 if key.endswith('.jsonl') and key not in processed_files]
 
     paths = [f's3a://{storage.bucket}/{key}' for key in new_keys]
     
     if not paths:
-        logging.info(f'no new files were added to {prefix}')
+        logging.info(f'no new files were added to {input_path}')
         return
     
     bronze_df = spark.read.schema(BRONZE_SCHEMA).json(paths)
