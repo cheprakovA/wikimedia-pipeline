@@ -1,9 +1,7 @@
 import logging
 import time
 
-from delta import configure_spark_with_delta_pip
-from pyspark.sql import SparkSession
-
+from src.spark_session import create_spark_session
 from src.streaming_collector import collect
 from src.kafka_to_bronze import run_pipeline as kafka_to_bronze
 from src.streaming_bronze_to_silver import run_pipeline as bronze_to_silver
@@ -26,13 +24,8 @@ from src.config import (
     SPIKE_HISTORY_SIZE,
     TOP_RANK_N,
     MAX_EVENTS, 
-    SPARK_MASTER, 
-    SPARK_DRIVER_MEMORY, 
-    SPARK_SHUFFLE_PARTITIONS,
     RETENTION_DAYS,
-    DELTA_SNAPSHOT_PARTITIONS,
     BENCHMARK_MODE,
-    S3_ENDPOINT,
     S3_BUCKET,
     STREAMING_COLLECTOR_CHECKPOINT_KEY,
     TOP_EDITED_PAGES_CHECKPOINT_KEY,
@@ -59,39 +52,14 @@ def run():
                  f'benchmark mode: {BENCHMARK_MODE}; '
                  'spark-session creation;')
 
-    builder = (
-        SparkSession.builder
-            .appName('WikimediaPipeline')
-            .master(SPARK_MASTER)
-            .config('spark.driver.memory', SPARK_DRIVER_MEMORY)
-            .config('spark.sql.shuffle.partitions', SPARK_SHUFFLE_PARTITIONS)
-            .config('spark.sql.session.timeZone', 'UTC')
-            .config('spark.sql.extensions',
-                    'io.delta.sql.DeltaSparkSessionExtension')
-            .config('spark.sql.catalog.spark_catalog',
-                    'org.apache.spark.sql.delta.catalog.DeltaCatalog')
-            .config('spark.eventLog.enabled', 'true')
-            .config('spark.eventLog.dir', 'file:///app/data/spark-events')
-            .config('spark.eventLog.compress', 'true')
-            .config('spark.databricks.delta.snapshotPartitions', 
-                    str(DELTA_SNAPSHOT_PARTITIONS))
-            .config('spark.hadoop.fs.s3a.endpoint', S3_ENDPOINT)
-            .config('spark.hadoop.fs.s3a.endpoint.region', 'us-east-1')
-            .config('spark.hadoop.fs.s3a.path.style.access', 'true')
-            .config('spark.hadoop.fs.s3a.connection.ssl.enabled', 'false')
-            .config(
-                'spark.hadoop.fs.s3a.aws.credentials.provider',
-                'software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider'
-            )
-    )
+    extra_packages = [
+        'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4'
+    ]
 
-    spark = configure_spark_with_delta_pip(
-        builder, 
-        extra_packages=[
-            'org.apache.hadoop:hadoop-aws:3.4.2',
-            'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4'
-        ]
-    ).getOrCreate()
+    spark = create_spark_session(
+        app_name='WikimediaStreamingPipeline',
+        extra_packages=extra_packages
+    )
 
     logging.info('spark configured')
 

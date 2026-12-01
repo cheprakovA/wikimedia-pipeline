@@ -7,7 +7,6 @@ from pathlib import Path
 
 from src.kafka_producer import create_kafka_producer, KafkaEventProducer
 from src.config import KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
-from src.manifest import load_checkpoint, save_checkpoint
 from src.s3_storage import S3Storage
 
 
