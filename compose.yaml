@@ -5,8 +5,8 @@ services:
     environment:
       MAX_EVENTS: "100"
       RETENTION_DAYS: "7"
-      SPARK_MASTER: "local[2]"
-      SPARK_DRIVER_MEMORY: "1g"
+      SPARK_MASTER: "local[4]"
+      SPARK_DRIVER_MEMORY: "4g"
       SPARK_SHUFFLE_PARTITIONS: "2"
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
@@ -29,8 +29,8 @@ services:
     volumes:
       - ./data:/app/data
       - ivy-cache:/root/.ivy2.5.2
-    mem_limit: 3g
-    cpus: 2
+    mem_limit: 6g
+    cpus: 4
 
   history-server:
     image: wikimedia-pipeline:0.1

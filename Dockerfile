@@ -14,6 +14,8 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY src/ ./src/
 
+COPY scripts /app/scripts
+
 ENV PATH="/app/.venv/bin:$PATH"
 
 CMD ["python", "-m", "src.pipeline"]

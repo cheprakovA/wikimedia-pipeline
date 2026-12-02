@@ -83,3 +83,16 @@ Total runtime decreased by 51.1%.
 - Full Gold recomputation is still required when Silver changes.
 - Sequential pipeline execution is assumed.
 - Silver table recreation requires checkpoint invalidation.
+
+## VPS resource benchmark
+
+Environment: 8 vCPUs, 23 GiB RAM.
+
+Three runs per configuration without new event ingestion or retention.
+
+| Spark master | Driver memory | CPU limit | Container memory | Mean runtime |
+|---|---|---|---|---|
+| local[2] | 1 GB | 2 | 3 GB | 52.15 s |
+| local[4] | 4 GB | 4 | 6 GB | 49.10 s |
+
+Runtime decreased by 5.85%. The improvement is not statistically validated. Processing throughput under load remains untested.

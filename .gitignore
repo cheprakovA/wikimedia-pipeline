@@ -4,3 +4,5 @@ scripts/
 benchmarks/baseline/
 data/
 __pycache__/
+airflow/.env
+airflow/logs/
