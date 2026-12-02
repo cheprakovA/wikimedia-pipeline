@@ -27,7 +27,13 @@ def run():
     Run the vacuum process on the Delta tables.
     '''
 
-    spark = create_spark_session(app_name='WikimediaMaintenance')
+    logging.info('vacuum processing')
+
+    spark = create_spark_session(
+        app_name='WikimediaMaintenance'
+    )
+
+    logging.info('spark configured')
 
     try:
         dependencies = [

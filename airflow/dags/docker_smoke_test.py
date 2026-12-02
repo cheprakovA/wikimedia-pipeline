@@ -50,7 +50,3 @@ def airflow_docker_operator():
         ],
         mem_limit='6g',
     )
-
-airflow_docker_operator()
-
-

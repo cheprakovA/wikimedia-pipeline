@@ -21,6 +21,3 @@ def print_console_message_second():
 )
 def generate_dag():
     print_console_message_first() >> print_console_message_second()
-
-
-generate_dag()

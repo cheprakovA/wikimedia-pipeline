@@ -173,7 +173,7 @@ def run():
         logging.info(f'top edited pages calculation completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
 
-        logging.info('starting actiivity spikes calculation')
+        logging.info('starting activity spikes calculation')
                                 
         start = time.perf_counter()
         run_batch_mart(
