@@ -8,6 +8,7 @@
 | Restart after Bronze ingestion | Passed |
 | Restart after Silver ingestion | Passed |
 | Failure after Silver MERGE, before checkpoint commit | Passed |
+| Incomplete Wikimedia Event | Passed |
 
 ## Micro-batch failure recovery
 
@@ -24,6 +25,25 @@ The pipeline was restarted without collecting new events or modifying checkpoint
 | Page edit counts | 1107 | 1133 |
 | Top edited pages | 287 | 292 |
 | Activity spikes | 80 | 82 |
+
+## Scenario 5: Incomplete Wikimedia Event
+
+**Status:** Passed
+
+**Failure:** An incoming event contained only `$schema` and `meta` fields. The Kafka producer raised `KeyError` because the `wiki` field was missing.
+
+**Fix:**
+- Replaced mandatory key access with `event.get('wiki')`.
+- Added diagnostic logging for incomplete events.
+- Preserved incomplete events in Bronze for further investigation.
+
+**Validation:**
+- Collector successfully processed an incomplete event.
+- All six Airflow tasks completed successfully.
+- Silver data quality and duplicate checks passed.
+- Gold aggregation validation passed.
+
+**Limitation:** The root cause of the incomplete source event remains unknown.
 
 ### Validation
 

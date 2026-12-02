@@ -21,7 +21,7 @@ GENERAL_CONFIGURATION = {
         'SPARK_SHUFFLE_PARTITIONS': '2',
         'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
         'SPARK_LOCAL_IP': '127.0.0.1',
-        'MAX_EVENTS': '100'
+        'MAX_EVENTS': '1000'
     },
     'private_environment': {
         'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),

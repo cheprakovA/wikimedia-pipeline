@@ -21,7 +21,7 @@ class KafkaEventProducer:
         self.delivery_errors = []
 
     def send(self, event: dict) -> None:
-        key = event['wiki']
+        key = event.get('wiki')
         callback = self._on_delivery
 
         self.producer.produce(self.topic, value=json.dumps(event), 

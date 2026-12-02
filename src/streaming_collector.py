@@ -70,6 +70,14 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> No
                     if not line and pending_data:
                         event = json.loads('\n'.join(pending_data))
 
+                        if 'wiki' not in event:
+                            logging.error(
+                                'Event without wiki: keys=%s, schema=%s, type=%s',
+                                list(event.keys()),
+                                event.get('$schema'),
+                                event.get('type')
+                            )
+
                         kafka_producer.send(event)
 
                         if pending_event_id is not None:
