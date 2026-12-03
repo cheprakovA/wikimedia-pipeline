@@ -21,7 +21,7 @@ GENERAL_CONFIGURATION = {
         'SPARK_SHUFFLE_PARTITIONS': '2',
         'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
         'SPARK_LOCAL_IP': '127.0.0.1',
-        'MAX_EVENTS': '1000'
+        'MAX_EVENTS': '10000'
     },
     'private_environment': {
         'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),
@@ -46,7 +46,7 @@ GENERAL_CONFIGURATION = {
 @dag(
     dag_id='wikimedia_pipeline',
     start_date=datetime(2026, 12, 1),
-    schedule='*/15 * * * *',
+    schedule='*/30 * * * *',
     default_args={
         'retries': 2,
         'retry_delay': timedelta(minutes=1)
@@ -72,16 +72,18 @@ def run_pipeline():
     silver = DockerOperator(
         task_id='silver',
         command=['python', '-m', 'src.stages.silver_stage'],
+        retrieve_output=True,
+        retrieve_output_path='/tmp/task_result.pkl',
         do_xcom_push=True,
-        xcom_all=False,
         **GENERAL_CONFIGURATION
     )
 
     gold = DockerOperator(
         task_id='gold',
         command=['python', '-m', 'src.stages.gold_stage'],
+        retrieve_output=True,
+        retrieve_output_path='/tmp/task_result.pkl',
         do_xcom_push=True,
-        xcom_all=False,
         **GENERAL_CONFIGURATION
     )
 
@@ -91,8 +93,8 @@ def run_pipeline():
             'python',
             '-m',
             'src.stages.retention_stage',
-            "{{ ti.xcom_pull(task_ids='silver') }}",
-            "{{ ti.xcom_pull(task_ids='gold') }}"
+            "{{ ti.xcom_pull(task_ids='silver') | tojson }}",
+            "{{ ti.xcom_pull(task_ids='gold') | tojson }}"
         ],
         do_xcom_push=False,
         **GENERAL_CONFIGURATION

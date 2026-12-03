@@ -1,4 +1,4 @@
-import json
+import pickle
 import logging
 import time
 
@@ -135,19 +135,29 @@ def run():
     finally:
         spark.stop()
 
-    logging.getLogger('py4j').setLevel(logging.WARNING)
+    result = {
+        'hourly_changes_watermark': (
+            hourly_changes_watermark.isoformat()
+            if hourly_changes_watermark is not None
+            else None
+        ),
+        'hourly_bot_activity_watermark': (
+            hourly_bot_activity_watermark.isoformat()
+            if hourly_bot_activity_watermark is not None
+            else None
+        ),
+        'page_edit_counts_watermark': (
+            page_edit_counts_watermark.isoformat()
+            if page_edit_counts_watermark is not None
+            else None
+        ),
+        'hourly_changes_fully_consumed': hourly_changes_fully_consumed,
+        'hourly_bot_activity_fully_consumed': hourly_bot_activity_fully_consumed,
+        'page_edit_counts_fully_consumed': page_edit_counts_fully_consumed,
+    }
 
-    print(
-        json.dumps({
-            'hourly_changes_watermark': hourly_changes_watermark,
-            'hourly_changes_fully_consumed': hourly_changes_fully_consumed,
-            'hourly_bot_activity_watermark': hourly_bot_activity_watermark,
-            'hourly_bot_activity_fully_consumed': hourly_bot_activity_fully_consumed,
-            'page_edit_counts_watermark': page_edit_counts_watermark,
-            'page_edit_counts_fully_consumed': page_edit_counts_fully_consumed,
-        }, default=str), 
-        flush=True
-    )
+    with open('/tmp/task_result.pkl', 'wb') as file:
+        pickle.dump(result, file)
 
 
 if __name__ == '__main__':

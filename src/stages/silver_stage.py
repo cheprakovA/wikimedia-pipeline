@@ -1,4 +1,4 @@
-import json
+import pickle
 import logging
 import time
 
@@ -40,11 +40,10 @@ def run():
     finally:
         spark.stop()
 
-    logging.getLogger('py4j').setLevel(logging.WARNING)
+    result = {'bronze_is_consumed': bronze_is_consumed}
 
-    print(json.dumps({
-        'bronze_is_consumed': bronze_is_consumed
-    }), flush=True)
+    with open('/tmp/task_result.pkl', 'wb') as file:
+        pickle.dump(result, file)
 
 
 if __name__ == '__main__':

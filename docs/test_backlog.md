@@ -26,6 +26,25 @@ Deferred on 2026-11-25. Resume when requested.
 
 Silver version alone does not identify a recreated Delta table. Concurrent writes and table recreation are outside the current design assumptions.
 
+## Investigate VS Code Remote SSH Performance Impact
+
+**Status:** Pending
+
+**Observation:** Pipeline execution time decreased significantly after 18:30, approximately when the local laptop was switched off.
+
+**Hypothesis:** VS Code Server, Pylance, and background file indexing may compete with Spark for VPS resources.
+
+**Test plan:**
+- Execute five pipeline runs with VS Code Remote SSH active.
+- Execute five runs with VS Code Server stopped.
+- Keep batch size, scheduling interval, and Spark configuration unchanged.
+- Compare total execution time, individual task durations, CPU utilization, memory usage, disk I/O, and CPU steal time.
+- Verify that VS Code background processes are actually stopped.
+
+**Expected outcome:** Determine whether remote development activity contributes to pipeline performance degradation.
+
+**Limitation:** The observed correlation does not establish causation. VPS host contention and changing data volumes may also affect execution time.
+
 ## S3 migration — deferred tests
 
 All items below are pending; existing local tests must be adapted to the new interfaces.
