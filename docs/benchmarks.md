@@ -96,3 +96,67 @@ Three runs per configuration without new event ingestion or retention.
 | local[4] | 4 GB | 4 | 6 GB | 49.10 s |
 
 Runtime decreased by 5.85%. The improvement is not statistically validated. Processing throughput under load remains untested.
+
+## Scheduled Pipeline Benchmark — December 2026
+
+### Configuration
+
+- VPS: 8 vCPUs, 23 GiB RAM.
+- Spark: `local[4]`, 4 GB driver memory.
+- Airflow: LocalExecutor, 30-minute scheduling interval.
+- Sequential execution of six pipeline stages.
+- Retention period: 7 days.
+
+### Benchmark Results
+
+| Metric | 2,000 events | 5,000 events | 10,000 events |
+|---|---:|---:|---:|
+| Completed runs | 29 | 19 | 16 |
+| Average duration | 9m 13s | 7m 33s | 6m 31s |
+| Minimum duration | 6m 31s | 5m 45s | 4m 50s |
+| Maximum duration | 14m 21s | 10m 14s | 8m 19s |
+| Events per second | 3.62 | 11.05 | 25.61 |
+
+### Average Stage Duration (seconds)
+
+| Stage | 2,000 | 5,000 | 10,000 |
+|---|---:|---:|---:|
+| Collect | 19.5 | 17.7 | 18.2 |
+| Bronze | 92.4 | 76.9 | 65.8 |
+| Silver | 88.7 | 68.9 | 63.0 |
+| Gold | 136.1 | 110.3 | 95.7 |
+| Retention | 112.0 | 88.2 | 74.7 |
+| VACUUM | 100.7 | 87.0 | 69.7 |
+
+### Observations
+
+- Increasing the batch size from 5,000 to 10,000 events improved measured throughput by approximately 2.32x.
+- The configured collection volume reached 480,000 events per day.
+- Retention and VACUUM accounted for approximately 37% of total execution time.
+- All 16 runs in the latest benchmark completed successfully.
+- VACUUM was skipped in four runs due to checkpoint safety checks.
+- The remaining twelve VACUUM executions removed no files.
+
+### Retention and Checkpoint Interaction
+
+Delta Lake history confirmed that a Silver retention DELETE created version 129 after Gold had processed version 128.
+
+The subsequent VACUUM execution detected checkpoint lag and skipped physical cleanup.
+
+The conservative safety check remains unchanged.
+
+### Limitations
+
+- Benchmarks were conducted under uncontrolled VPS resource contention.
+- Skipped VACUUM executions affected average pipeline duration.
+- CPU, memory, disk I/O, and CPU steal metrics were not collected.
+- The impact of VS Code Server remains unverified.
+- Throughput represents collected events divided by pipeline execution time, not continuous ingestion capacity or unique Silver records.
+- Maximum sustainable throughput has not been established.
+
+### Next Steps
+
+- Collect VPS resource utilization metrics.
+- Investigate VS Code Remote SSH performance impact.
+- Optimize Retention and VACUUM scheduling.
+- Repeat the benchmark with 10,000 events per run under comparable
