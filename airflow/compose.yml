@@ -45,6 +45,8 @@ services:
     <<: *airflow-common
     command: scheduler
     restart: unless-stopped
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     group_add:
       - '${DOCKER_GID}'
     env_file:
@@ -52,6 +54,7 @@ services:
     volumes:
       - ./dags:/opt/airflow/dags:ro
       - ./logs:/opt/airflow/logs
+      - ./ssh:/opt/airflow/ssh:ro
       - /var/run/docker.sock:/var/run/docker.sock
 
   airflow-dag-processor:

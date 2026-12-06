@@ -137,6 +137,44 @@ Runtime decreased by 5.85%. The improvement is not statistically validated. Proc
 - VACUUM was skipped in four runs due to checkpoint safety checks.
 - The remaining twelve VACUUM executions removed no files.
 
+## VS Code Remote SSH Performance Impact
+
+### Experiment
+
+- Batch size: 10,000 events.
+- 5 runs with VS Code connected.
+- 6 runs with VS Code disconnected.
+- Identical pipeline configuration.
+- Automated host-level monitoring using `pidstat`, systemd, and Airflow BashOperator.
+
+### Results
+
+| Metric | Connected | Disconnected |
+|---|---:|---:|
+| Average DAG duration | 9m 23s | 8m 26s |
+| Average CPU utilization | 40.0% | 37.8% |
+| Bronze duration | 90.8s | 73.5s |
+| Silver duration | 84.9s | 75.2s |
+| Gold duration | 148.9s | 121.9s |
+
+### Findings
+
+Disconnecting VS Code correlated with a 10.2% reduction in average pipeline duration.
+
+Spark remained the primary CPU consumer. No full CPU saturation was observed.
+
+### Limitations
+
+- Small sample size.
+- Different execution periods.
+- Uncontrolled VPS workload.
+- Indirect identification of VS Code processes.
+- Correlation does not establish causation.
+
+### Status
+
+Experiment completed. Automated resource monitoring retained for future performance investigations.
+
 ### Retention and Checkpoint Interaction
 
 Delta Lake history confirmed that a Silver retention DELETE created version 129 after Gold had processed version 128.

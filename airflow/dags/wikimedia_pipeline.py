@@ -3,8 +3,15 @@ from datetime import datetime, timedelta
 
 from airflow.sdk import dag
 from airflow.providers.docker.operators.docker import DockerOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.exceptions import AirflowException
 
 from docker.types import Mount
+
+
+def fail_dag():
+    raise AirflowException('pipeline task failed')
 
 
 GENERAL_CONFIGURATION = {
@@ -55,6 +62,23 @@ GENERAL_CONFIGURATION = {
     catchup=False
 )
 def run_pipeline():
+    ssh_command = (
+        'ssh -i /opt/airflow/ssh/monitor_ed25519 '
+        '-o UserKnownHostsFile=/opt/airflow/ssh/known_hosts '
+        '-o StrictHostKeyChecking=yes '
+        '-o BatchMode=yes '
+        '-o ConnectTimeout=5 '
+        'airflow-monitor@host.docker.internal'
+    )
+
+    run_key = '{{ macros.uuid.uuid5(macros.uuid.NAMESPACE_URL, run_id).hex }}'
+
+    start_monitoring = BashOperator(
+        task_id='start_monitoring',
+        bash_command=f'{ssh_command} start {run_key}',
+        retries=0,
+    )
+
     collect = DockerOperator(
         task_id='collect',
         command=['python', '-m', 'src.stages.collect_stage'],
@@ -107,6 +131,30 @@ def run_pipeline():
         **GENERAL_CONFIGURATION
     )
 
-    collect >> bronze >> silver >> gold >> retention >> vacuum
+    stop_monitoring = BashOperator(
+        task_id='stop_monitoring',
+        bash_command=f'{ssh_command} stop {run_key}',
+        trigger_rule='all_done',
+    )
+
+    watcher = PythonOperator(
+        task_id='watcher',
+        python_callable=fail_dag,
+        trigger_rule='one_failed',
+        retries=0,
+    )
+
+    start_monitoring >> collect >> bronze >> silver >> gold >> retention >> vacuum >> stop_monitoring
+
+    [
+        start_monitoring,
+        collect,
+        bronze,
+        silver,
+        gold,
+        retention,
+        vacuum,
+        stop_monitoring,
+    ] >> watcher
 
 run_pipeline()
