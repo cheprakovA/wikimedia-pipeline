@@ -1,21 +1,28 @@
 from pathlib import Path
+from uuid import uuid4
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import sum, col, when
 
+from src.manifest import load_manifest
+from src.s3_storage import S3Storage
 from src.bronze_to_silver import run_pipeline as bts_pipeline
 from src.silver_to_gold import run_pipeline as stg_pipeline
 
 
-def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
-    raw_data_path = Path('data/raw/events_extended.jsonl')
+def test_end_to_end_pipeline(storage: S3Storage, spark: SparkSession, 
+                             test_prefix: str, tmp_path: Path):
+    raw_data_path = Path('data', 'raw' , 'events_extended.jsonl')
+    storage.upload_local_file(raw_data_path, test_prefix + raw_data_path.name)
+
     prepared_data_path = str(tmp_path / 'recent_changes')
     output_path = str(tmp_path / 'gold')
-    manifest_path = tmp_path / 'manifest.json'
-    checkpoint_path = tmp_path / 'checkpoint.json'
 
-    bts_pipeline(spark, raw_data_path, prepared_data_path, manifest_path)
-    stg_pipeline(spark, prepared_data_path, output_path, checkpoint_path)
+    manifest_key = f'{test_prefix}{uuid4().hex}.json'
+    checkpoint_key = f'{test_prefix}{uuid4().hex}.json'
+
+    bts_pipeline(storage, spark, test_prefix, prepared_data_path, manifest_key)
+    stg_pipeline(storage, spark, prepared_data_path, output_path, checkpoint_key)
 
     mart_hourly_changes = spark.read \
         .format('delta') \
@@ -37,6 +44,8 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
     silver = spark.read \
         .format('delta') \
         .load(prepared_data_path)
+
+    assert test_prefix + raw_data_path.name in load_manifest(storage, manifest_key)
 
     assert silver.count() == 636
     assert mart_hourly_changes.count() == 72
@@ -61,29 +70,36 @@ def test_end_to_end_pipeline(spark: SparkSession, tmp_path: Path):
     assert total_spikes == 6
 
 
-def test_incremental_load(spark: SparkSession, tmp_path: Path):
-    raw_data_path = Path('data/raw/events_extended.jsonl')
-    increment_data_path = Path('tests/fixtures/events_incremental.jsonl')
+def test_incremental_load(spark: SparkSession, storage: S3Storage, 
+                          test_prefix: str, test_key: str, tmp_path: Path):
+    raw_data_path = Path('data', 'raw', 'events_extended.jsonl')
+    storage.upload_local_file(raw_data_path, test_prefix + raw_data_path.name)
+
     silver_data_path = str(tmp_path / 'recent_changes')
-    manifest_path = tmp_path / 'manifest.json'
 
-    bts_pipeline(spark, raw_data_path, silver_data_path, manifest_path)
+    bts_pipeline(storage, spark, test_prefix, silver_data_path, test_key)
 
-    delta_table = spark.read.format('delta').load(silver_data_path)
+    delta_table = spark.read.format('delta') \
+        .option('versionAsOf', 0) \
+        .load(silver_data_path)
 
     assert delta_table.count() == 636
 
-    bts_pipeline(spark, increment_data_path, silver_data_path, manifest_path)
+    increment_data_path = Path('tests', 'fixtures', 'events_incremental.jsonl')
+    storage.upload_local_file(
+        increment_data_path, test_prefix + increment_data_path.name
+    )
+
+    bts_pipeline(storage, spark, test_prefix, silver_data_path, test_key)
 
     history = spark.sql(f'DESCRIBE HISTORY delta.`{silver_data_path}`')
-    # latest_version = history.selectExpr('max(version)').collect()
 
     result = spark.read \
         .format('delta') \
         .load(silver_data_path)
-        # .option('versionAsOf', latest_version[0][0])
 
     assert result.select('wiki', 'id').distinct().count() == 646
-    assert delta_table.exceptAll(result).count() == 0
+    assert result.count() == 646
 
+    assert delta_table.exceptAll(result).count() == 0
     assert history.orderBy(col('version').desc()).first()['operation'] == 'MERGE'

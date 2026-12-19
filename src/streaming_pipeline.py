@@ -26,7 +26,6 @@ from src.config import (
     RETENTION_DAYS,
     BENCHMARK_MODE,
     S3_BUCKET,
-    STREAMING_COLLECTOR_CHECKPOINT_KEY,
     TOP_EDITED_PAGES_CHECKPOINT_KEY,
     ACTIVITY_SPIKES_CHECKPOINT_KEY,
     BRONZE_STREAMING_DATA_S3_PATH,
@@ -65,19 +64,6 @@ def run():
     try:
         client = create_s3_client()
         storage = S3Storage(client, S3_BUCKET)
-
-        # if not BENCHMARK_MODE:
-        #     logging.info(f'collecting {MAX_EVENTS} events from wiki api to kafka')
-
-        #     start = time.perf_counter()
-        #     collect(
-        #         storage=storage, 
-        #         checkpoint_key=STREAMING_COLLECTOR_CHECKPOINT_KEY, 
-        #         max_events=MAX_EVENTS
-        #     )
-
-        #     logging.info(f'collected {MAX_EVENTS} events in '
-        #                  f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info('kafka -> bronze processing')
 

@@ -10,7 +10,7 @@ from docker.types import Mount
 @dag(
     dag_id='wikimedia_retention',
     start_date=datetime(2026, 12, 1),
-    schedule='0 */6 * * *',
+    schedule='20 */6 * * *',
     default_args={
         'retries': 1,
         'retry_delay': timedelta(minutes=1)

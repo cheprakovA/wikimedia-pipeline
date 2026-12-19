@@ -12,7 +12,6 @@ from src.s3_storage import S3Storage, create_s3_client
 from src.config import (
     SPIKE_HISTORY_SIZE,
     TOP_RANK_N,
-    MAX_EVENTS, 
     RETENTION_DAYS,
     BENCHMARK_MODE,
     S3_BUCKET,
@@ -24,8 +23,7 @@ from src.config import (
     MANIFEST_KEY
 )
 
-
-RAW_DATA_DIR = Path('data/raw')
+RAW_DATA_DIR = Path(RAW_DATA_PREFIX)
 RAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
@@ -34,21 +32,23 @@ logging.basicConfig(
 )
 
 
-def run():
+def run(max_events: int = 1000) -> None:
     logging.info(f'benchmark mode: {BENCHMARK_MODE}; spark-session creation')
+    start = time.perf_counter()
 
     spark = create_spark_session(
-        app_name='WikimediaPipeline'
+        app_name='WikimediaBatchPipeline'
     )
 
-    logging.info('spark configured')
+    logging.info('spark configured in '
+                 f'{time.perf_counter() - start:.2f} seconds')
 
     try:
         client = create_s3_client()
         storage = S3Storage(client, S3_BUCKET)
         
         if not BENCHMARK_MODE:
-            logging.info(f'collecting {MAX_EVENTS} events from wiki api')
+            logging.info(f'collecting {max_events} events from wiki api')
 
             start = time.perf_counter()
             collect(
@@ -56,15 +56,15 @@ def run():
                 checkpoint_key=COLLECTOR_CHECKPOINT_KEY, 
                 raw_data_dir=RAW_DATA_DIR, 
                 prefix=RAW_DATA_PREFIX, 
-                max_events=MAX_EVENTS
+                max_events=max_events
             )
 
-            logging.info(f'collected {MAX_EVENTS} events in '
+            logging.info(f'collected {max_events} events in '
                          f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info('starting raw events processing')
-
         start = time.perf_counter()
+
         b2s_pipeline(
             storage=storage, 
             spark=spark, 
@@ -73,12 +73,12 @@ def run():
             checkpoint_key=MANIFEST_KEY
         )
 
-        logging.info(f'silver processing completed in '
+        logging.info('silver processing completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info('starting data marts calculation')
-
         start = time.perf_counter()
+
         s2g_pipeline(
             storage=storage,
             spark=spark, 
@@ -89,7 +89,7 @@ def run():
             top_n=TOP_RANK_N
         )
 
-        logging.info(f'marts calculation completed in '
+        logging.info('marts calculation completed in '
                      f'{time.perf_counter() - start:.2f} seconds')
 
         if not BENCHMARK_MODE:

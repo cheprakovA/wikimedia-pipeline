@@ -3,8 +3,8 @@ from unittest.mock import MagicMock, patch
 
 from requests.exceptions import ConnectionError
 
+from src.s3_storage import S3Storage
 from src.collector import collect
-from src.manifest import load_checkpoint
 
 
 def broken_stream():
@@ -31,7 +31,8 @@ def stream():
     raise ConnectionError('Network disconnected')
 
 
-def test_mock_collector(tmp_path: Path):
+def test_mock_collector(storage: S3Storage, test_key: str, 
+                        test_prefix: str, tmp_path: Path):
     first_connection = MagicMock()
     second_connection = MagicMock()
 
@@ -57,25 +58,37 @@ def test_mock_collector(tmp_path: Path):
     first_connection.__enter__.return_value = first_response
     second_connection.__enter__.return_value = second_response
 
-    checkpoint_path = tmp_path / 'collector.json'
-
     with patch('src.collector.requests.get') as mock_get:
         mock_get.side_effect = [
             first_connection,
             second_connection
         ]
 
-
         with patch('src.collector.time.sleep'):
-            collect(checkpoint_path, tmp_path, 5)
+            collect(storage, test_key, tmp_path, test_prefix, 5)
     
         assert mock_get.call_count == 2
+
+        objects = list(storage.list_objects(test_prefix))
+        assert len(objects) == 1
+
+        key, _ = objects[0]
+        assert key.endswith('.jsonl')
+
+        content = storage.read_text(key)
+        assert content is not None
+        assert len(content.splitlines()) == 5
+
+        assert storage.read_json(test_key) == {
+            'last_event_id': '3457'
+        }
 
         second_call = mock_get.call_args_list[1]
         assert second_call.kwargs['headers']['Last-Event-ID'] == '456'
         
 
-def test_checkpoint(tmp_path: Path):
+def test_checkpoint(storage: S3Storage, test_key: str, 
+                    test_prefix: str, tmp_path: Path):
     first_connection = MagicMock()
     second_connection = MagicMock()
     
@@ -101,8 +114,6 @@ def test_checkpoint(tmp_path: Path):
     first_connection.__enter__.return_value = first_response
     second_connection.__enter__.return_value = second_response
 
-    checkpoint_path = tmp_path / 'collector.json'
-
     with patch('src.collector.requests.get') as mock_get:
         mock_get.side_effect = [
             first_connection,
@@ -110,21 +121,23 @@ def test_checkpoint(tmp_path: Path):
         ]
 
         with patch('src.collector.time.sleep'):
-            collect(checkpoint_path, tmp_path, 2)
+            collect(storage, test_key, tmp_path, test_prefix, 2)
             first_call = mock_get.call_args_list[0]
             assert first_call.kwargs['headers'].get('Last-Event-ID') == None
             
-            collect(checkpoint_path, tmp_path, 3)
+            assert storage.read_json(test_key) == {
+                'last_event_id': '567'
+            }
+            
+            collect(storage, test_key, tmp_path, test_prefix, 3)
             second_call = mock_get.call_args_list[1]
             assert second_call.kwargs['headers']['Last-Event-ID'] == '567'
 
             assert mock_get.call_count == 2
 
-        assert len(list(tmp_path.glob('*.jsonl'))) == 2
-        assert load_checkpoint(tmp_path / 'collector.json') == '3457'
-                    
+        assert len(list(tmp_path.glob('*.jsonl'))) == 0
+        assert len(list(storage.list_objects(test_prefix))) == 2
 
-       
-
-
-
+        assert storage.read_json(test_key) == {
+            'last_event_id': '3457'
+        }

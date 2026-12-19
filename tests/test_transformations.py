@@ -4,6 +4,8 @@ from pathlib import Path
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col
 
+from src.manifest import get_delta_version
+from src.s3_storage import S3Storage
 from src.transformations import (transform_bronze_to_silver, 
                                  aggregate_hourly_changes, 
                                  aggregate_hourly_bot_activity,
@@ -41,20 +43,30 @@ def test_write_read_parquet(spark: SparkSession, tmp_path: Path):
     silver_df.unpersist()
 
 
-def test_pipeline_idempotency(spark: SparkSession, tmp_path: Path):
+def test_pipeline_idempotency(
+    storage: S3Storage, spark: SparkSession, 
+    tmp_path: Path, test_prefix: str, test_key: str
+):
     spark.sparkContext.setLogLevel('ERROR')
 
     input_path = Path('tests', 'fixtures', 'events.jsonl')
-    output_path = str(tmp_path / 'recent_changes')
-    manifest_path = tmp_path / 'manifest.json'
 
+    storage.upload_local_file(input_path, test_prefix + input_path.name)
+
+    output_path = str(tmp_path / 'recent_changes')
     deltas = []
+    versions = []
 
     for _ in range(2):
-        run_pipeline(spark, input_path, output_path, manifest_path)
-        deltas.append(spark.read.format('delta') \
-                .option('versionAsOf', 0).load(output_path)
+        run_pipeline(storage, spark, test_prefix, output_path, test_key)
+        versions.append(get_delta_version(spark, output_path))
+        deltas.append(
+            spark.read.format('delta')
+                .option('versionAsOf', versions[-1])
+                .load(output_path)
         )
+            
+    assert versions[0] == versions[1]
 
     restored_df = spark.read.format('delta').load(output_path)
     unique_count = restored_df.select(col('wiki'), col('id')).distinct().count()

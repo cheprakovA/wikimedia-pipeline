@@ -1,40 +1,45 @@
 import json
 import pytest
 from pathlib import Path
+
+from src.s3_storage import S3Storage
 from src.manifest import load_manifest, save_manifest
 
 
-def test_missing_manifest(tmp_path: Path):
-    assert load_manifest(tmp_path / 'manifest.json') == set()
+def test_missing_manifest(storage: S3Storage, test_key: str):
+    assert load_manifest(storage, test_key) == set()
 
 
-def test_save_and_load_manifest(tmp_path: Path):
-    manifest_path = tmp_path / 'manifest.json'
-    save_manifest(manifest_path, {'0', '1', '2', '3'})
-    processed_files = load_manifest(manifest_path)
+def test_save_and_load_manifest(storage: S3Storage, test_key: str):
+    save_manifest(storage, test_key, {'0', '1', '2', '3'})
+    processed_files = load_manifest(storage, test_key)
 
     assert processed_files == {'0', '1', '2', '3'}
 
-def test_overwrite_manifest(tmp_path: Path):
-    manifest_path = tmp_path / 'manifest.json'
-    save_manifest(manifest_path, {'0', '1', '2'})
-    save_manifest(manifest_path, {'1', '2', '3'})
 
-    processed_files = load_manifest(manifest_path)
+def test_overwrite_manifest(storage: S3Storage, test_key: str):
+    save_manifest(storage, test_key, {'0', '1', '2'})
+    save_manifest(storage, test_key, {'1', '2', '3'})
+
+    processed_files = load_manifest(storage, test_key)
     
     assert processed_files == {'1', '2', '3'}
 
-def test_corrupted_manifest(tmp_path: Path):
-    manifest_path = tmp_path / 'manifest.json'
-    manifest_path.write_text('invalid json')
+
+def test_corrupted_manifest(storage: S3Storage, test_key: str):
+    storage.client.put_object(
+        Bucket=storage.bucket,
+        Key=test_key,
+        Body=b'invalid json'
+    )
 
     with pytest.raises(json.JSONDecodeError):
-        load_manifest(manifest_path)
-
-def test_atomic_save(tmp_path: Path):
-    manifest_path = tmp_path / 'manifest.json'
-    save_manifest(manifest_path, {'0', '1', '2'})
-
-    assert not manifest_path.with_suffix('.tmp').exists()
+        load_manifest(storage, test_key)
 
 
+def test_manifest_sorted(storage: S3Storage, test_key: str):
+    save_manifest(storage, test_key, {'3', '1', '2'})
+
+    assert storage.read_json(test_key) == {
+        'processed_files': ['1', '2', '3']
+    }

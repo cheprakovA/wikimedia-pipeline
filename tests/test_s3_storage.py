@@ -1,19 +1,4 @@
-import pytest
-from uuid import uuid4
-from src.s3_storage import S3Storage, create_s3_client
-
-
-@pytest.fixture
-def storage():
-    client = create_s3_client()
-    return S3Storage(client, 'wikimedia')
-
-
-@pytest.fixture
-def test_key(storage: S3Storage):
-    key = f'tests/{uuid4().hex}.json'
-    yield key
-    storage.delete_object(key)
+from src.s3_storage import S3Storage
 
 
 def test_write_read_json(storage: S3Storage, test_key: str):

@@ -1,31 +1,35 @@
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 from src.retention import cleanup_raw_files
+from src.s3_storage import S3Storage
 
 
-def test_cleanup_raw_files(tmp_path: Path):
-    event_old = (tmp_path / 'event_old.jsonl')
-    event_new = (tmp_path / 'event_new.jsonl')
-    other = (tmp_path / 'other.jsonl')
+def test_cleanup_raw_files():
+    now = datetime.now(timezone.utc)
 
-    event_old.touch()
-    event_new.touch()
-    other.touch()
+    objects = [
+        ('event_old.jsonl',         now - timedelta(days=10)),
+        ('event_new.jsonl',         now - timedelta(days=1 )),
+        ('event_unprocessed.jsonl', now - timedelta(days=10)),
+        ('other.txt',               now - timedelta(days=10)),
+    ]
 
-    delta_0 = 60*60*24*10
-    delta_1 = 60*60*24
+    storage_mock = MagicMock(spec=S3Storage)
+    storage_mock.list_objects.return_value = objects
 
-    stat_eo = os.stat(event_old)
-    stat_en = os.stat(event_new)
-    stat_o = os.stat(other)
-    
-    os.utime(event_old, times=(stat_eo.st_atime - delta_0, stat_eo.st_mtime - delta_0))
-    os.utime(event_new, times=(stat_en.st_atime - delta_1, stat_en.st_mtime - delta_1))
-    os.utime(other, times=(stat_o.st_atime - delta_0, stat_o.st_mtime - delta_0))
+    storage_mock.read_json.return_value = {
+        'processed_files': [
+            'event_old.jsonl',
+            'event_new.jsonl',
+            'other.txt'
+        ]
+    }
 
-    assert cleanup_raw_files(tmp_path,) == 1
+    assert cleanup_raw_files(storage_mock, 'test_prefix', 'test_key') == 1
 
-    assert not event_old.exists()
-    assert event_new.exists()
-    assert other.exists()
+    storage_mock.delete_object.assert_called_once_with('event_old.jsonl')
+    storage_mock.list_objects.assert_called_once_with('test_prefix')
+    storage_mock.read_json.assert_called_once_with('test_key')
