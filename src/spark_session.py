@@ -29,6 +29,8 @@ def create_spark_session(
                     'io.delta.sql.DeltaSparkSessionExtension')
             .config('spark.sql.catalog.spark_catalog',
                     'org.apache.spark.sql.delta.catalog.DeltaCatalog')
+            .config('spark.executor.heartbeatInterval', '90s')
+            .config('spark.network.timeout', '300s')
             .config('spark.eventLog.enabled', 'true')
             .config('spark.eventLog.dir', SPARK_EVENT_LOG_DIR)
             .config('spark.eventLog.compress', 'true')
@@ -62,12 +64,5 @@ def create_spark_session(
         builder, 
         extra_packages=packages
     ).getOrCreate()
-
-    jvm = spark.sparkContext._jvm
-
-    jvm.org.apache.logging.log4j.core.config.Configurator.setLevel(
-        'org.apache.spark.sql.execution.streaming.ChecksumCheckpointFileManager',
-        jvm.org.apache.logging.log4j.Level.ERROR
-    )
 
     return spark

@@ -3,27 +3,20 @@ services:
     image: wikimedia-pipeline:0.1
     build: .
     environment:
-      MAX_EVENTS: "100"
       RETENTION_DAYS: "7"
+      COLLECTOR_MAX_EVENTS_PER_SECOND: "100"
       SPARK_MASTER: "local[4]"
       SPARK_DRIVER_MEMORY: "4g"
       SPARK_SHUFFLE_PARTITIONS: "2"
+      SPARK_EVENT_LOG_DIR: file:///app/data/spark-events
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      SPARK_EVENT_LOG_DIR: file:///app/data/spark-events
-      BRONZE_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/bronze_streaming
-      SILVER_DATA_S3_PATH: s3a://wikimedia/data/silver
-      GOLD_DATA_S3_PATH: s3a://wikimedia/data/gold
       RAW_DATA_PREFIX: data/raw/
       MANIFEST_KEY: checkpoints/bronze_to_silver.json
       GOLD_CHECKPOINT_KEY: checkpoints/silver_to_gold.json
       COLLECTOR_CHECKPOINT_KEY: checkpoints/collector.json
-      KAFKA_BRONZE_CHECKPOINT_S3_PATH: s3a://wikimedia/checkpoints/kafka_to_bronze
-      SILVER_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/silver_streaming
-      GOLD_STREAMING_DATA_S3_PATH: s3a://wikimedia/data/gold_streaming
-      BRONZE_SILVER_CHECKPOINT_S3_PATH: s3a://wikimedia/checkpoints/bronze_to_silver
       STREAMING_COLLECTOR_CHECKPOINT_KEY: checkpoints/streaming_collector.json
     
     volumes:
@@ -81,6 +74,23 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     mem_limit: 1g
+    cpus: 1
+  
+  collector:
+    image: wikimedia-pipeline:0.1
+    command: ["python", "-u", "-m", "src.stages.collect_stage"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      S3_ENDPOINT: http://seaweedfs:8333
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      STREAMING_COLLECTOR_CHECKPOINT_KEY: checkpoints/streaming_collector.json
+    depends_on:
+      - kafka
+      - seaweedfs
+    restart: on-failure
+    stop_grace_period: 90s
+    mem_limit: 512m
     cpus: 1
 
 volumes:

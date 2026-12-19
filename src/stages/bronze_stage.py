@@ -17,6 +17,7 @@ logging.basicConfig(
 
 def run():
     logging.info('kafka -> bronze processing')
+    start = time.perf_counter()
 
     extra_packages = [
         'org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4'
@@ -27,7 +28,8 @@ def run():
         extra_packages=extra_packages
     )
 
-    logging.info('spark configured')
+    logging.info('spark configured in '
+                 f'{time.perf_counter() - start:.2f} seconds')
 
     try:
         start = time.perf_counter()

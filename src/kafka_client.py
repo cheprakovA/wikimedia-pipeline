@@ -2,16 +2,27 @@ import json
 import logging
 import socket
 
-from confluent_kafka import Producer
+from confluent_kafka import Producer, Consumer
 
 
 def create_kafka_producer(bootstrap_servers: str) -> Producer:
-    conf = {'bootstrap.servers': bootstrap_servers,
-            'client.id': socket.gethostname(),
-            'enable.idempotence': True,
-            "message.timeout.ms": 5000,
-            'acks': 'all',}
+    conf = {
+        'bootstrap.servers': bootstrap_servers,
+        'client.id': socket.gethostname(),
+        'enable.idempotence': True,
+        "message.timeout.ms": 5000,
+        'acks': 'all',
+    }
     return Producer(conf)
+
+
+def create_kafka_consumer(bootstrap_servers: str) -> Consumer:
+    conf = {
+        'bootstrap.servers': bootstrap_servers,
+        'group.id': 'kafka-monitoring',
+        'enable.auto.commit': False
+    }
+    return Consumer(conf)
 
 
 class KafkaEventProducer:

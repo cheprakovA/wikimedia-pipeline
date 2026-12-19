@@ -119,9 +119,9 @@ def rank_top_edited_pages(spark: SparkSession,
 
 
 def detect_activity_spikes(spark: SparkSession, 
-                          input_path: str,
-                          output_path: str,
-                          history_size: int = 3) -> None:
+                           input_path: str,
+                           output_path: str,
+                           history_size: int = 3) -> None:
     window = Window \
         .partitionBy('wiki') \
         .orderBy('window.start') \

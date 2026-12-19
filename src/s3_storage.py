@@ -72,4 +72,12 @@ class S3Storage:
             ContentType='application/json'
         )
 
+    def read_text(self, key: str) -> str | None:
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey:
+            return None
+        with response['Body'] as ft:
+            content = ft.read().decode('utf-8')
+        return content
 

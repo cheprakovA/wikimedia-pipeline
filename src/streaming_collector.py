@@ -2,10 +2,9 @@ import json
 import logging
 import time
 import requests
+import signal
 
-from pathlib import Path
-
-from src.kafka_producer import create_kafka_producer, KafkaEventProducer
+from src.kafka_client import create_kafka_producer, KafkaEventProducer
 from src.config import KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC
 from src.s3_storage import S3Storage
 
@@ -18,10 +17,39 @@ headers = {
 }
 
 
-def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> None:
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s %(levelname)s %(message)s',
+)
+
+
+def save_checkpoint(
+        kafka_producer: KafkaEventProducer,
+        storage: S3Storage,
+        checkpoint_key: str,
+        last_event_id: str | None
+) -> None:
+    kafka_producer.flush()
+    storage.write_json(
+        checkpoint_key,
+        {'last_event_id': last_event_id}
+    )
+
+    logging.info('checkpoint saved: %s', last_event_id)
+
+
+
+def collect(
+    storage: S3Storage,
+    checkpoint_key: str,
+    max_events_per_second: int = 100
+) -> int:
     '''
     Collects streaming data from Wikimedia and sends it to Kafka.
     '''
+
+    if max_events_per_second <= 0:
+        raise ValueError('max_events_per_second must be positive')
 
     producer = create_kafka_producer(KAFKA_BOOTSTRAP_SERVERS)
     kafka_producer = KafkaEventProducer(producer, KAFKA_TOPIC)
@@ -36,8 +64,18 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> No
 
     attempts = 0
     count = 0
-    
-    while count < max_events and attempts < 5:
+    total_count = 0
+
+    stop_requested = False
+
+    def handle_shutdown(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    signal.signal(signal.SIGTERM, handle_shutdown)
+    signal.signal(signal.SIGINT, handle_shutdown)
+
+    while attempts < 5 and not stop_requested:
         pending_event_id = None
         pending_data = []
         request_headers = headers.copy()
@@ -54,13 +92,21 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> No
                 stream=True, 
                 timeout=(5, 30)
             ) as response:
-
                 if response.status_code >= 400:
                     logging.error(response.text)
                 
                 response.raise_for_status()
+                iter_response = response.iter_lines(decode_unicode=False, delimiter=b'\n')
 
-                for line in response.iter_lines(decode_unicode=True):                        
+                rate_count = 0
+                started = time.monotonic()
+
+                for raw_line in iter_response:
+                    line = raw_line.decode('utf-8').removesuffix('\r')
+
+                    if stop_requested:
+                        break
+                        
                     if line.startswith('id:'):
                         pending_event_id = line[3:].removeprefix(' ')
 
@@ -85,32 +131,73 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events: int = 30) -> No
 
                         attempts = 0
                         count += 1
+                        rate_count += 1
+
+                        if rate_count >= max_events_per_second:
+                            time.sleep(max(0, 1 - (time.monotonic() - started)))
+                            started = time.monotonic()
+                            rate_count = 0
 
                     if not line:
                         pending_data = []
                         pending_event_id = None
 
-                    if count >= max_events:
-                        break
+                    if count >= 1000:
+                        save_checkpoint(
+                            kafka_producer,
+                            storage,
+                            checkpoint_key,
+                            last_event_id
+                        )
+                        total_count += count
+                        count = 0
 
-                if count < max_events:
-                    logging.warning('stream closed unexpectedly')
-                    attempts += 1
-                    if attempts < 5:
-                        time.sleep(5)
+                save_checkpoint(
+                    kafka_producer,
+                    storage,
+                    checkpoint_key,
+                    last_event_id
+                )
+
+                total_count += count
+                count = 0
+
+                if stop_requested:
+                    return total_count
+                
+                attempts += 1
+
+                if attempts < 5:
+                    time.sleep(5)
 
         except requests.RequestException:
-            kafka_producer.flush()
+            save_checkpoint(
+                kafka_producer,
+                storage,
+                checkpoint_key,
+                last_event_id
+            )
+
+            total_count += count
+            count = 0
+
+            if stop_requested:
+                return total_count
+
             logging.exception('connection failed')
             attempts += 1
+
             if attempts < 5:
                 time.sleep(5)
+    
+    total_count += count
 
-    if count < max_events:
-        kafka_producer.flush()
-        err_description = f'retry limit reached: collected {count} events'
+    if stop_requested:
+        return total_count
+
+    if attempts == 5:
+        err_description = f'retry limit reached: collected {total_count} events'
         logging.error(err_description)
         raise ConnectionError(err_description)
 
-    kafka_producer.flush()
-    storage.write_json(checkpoint_key, {'last_event_id': last_event_id})
+    return total_count

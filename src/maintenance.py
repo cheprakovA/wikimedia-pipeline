@@ -37,17 +37,18 @@ def run():
 
     try:
         dependencies = [
-            (BRONZE_STREAMING_DATA_S3_PATH, BRONZE_SILVER_CHECKPOINT_S3_PATH),
-            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_CHANGES_CHECKPOINT_S3_PATH),
-            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH),
-            (SILVER_STREAMING_DATA_S3_PATH, PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH)
+            (BRONZE_STREAMING_DATA_S3_PATH, BRONZE_SILVER_CHECKPOINT_S3_PATH,       True),
+            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_CHANGES_CHECKPOINT_S3_PATH,      True),
+            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH, True),
+            (SILVER_STREAMING_DATA_S3_PATH, PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,    True)
         ]
 
-        for source, checkpoint in dependencies:
+        for source, checkpoint, scc_flag in dependencies:
             fully_consumed = is_checkpoint_fully_consumed(
                 spark=spark,
                 source_path=source,
-                checkpoint_path=checkpoint
+                checkpoint_path=checkpoint,
+                skip_change_commits=scc_flag
             )
 
             if fully_consumed is False:

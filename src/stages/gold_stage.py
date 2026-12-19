@@ -1,4 +1,3 @@
-import pickle
 import logging
 import time
 
@@ -35,12 +34,14 @@ logging.basicConfig(
 
 def run():
     logging.info('silver -> gold processing')
+    start = time.perf_counter()
 
     spark = create_spark_session(
         'WikimediaSilverGold'
     )
 
-    logging.info('spark configured')
+    logging.info('spark configured in '
+                 f'{time.perf_counter() - start:.2f} seconds')
 
     try:
         client = create_s3_client()
@@ -56,7 +57,7 @@ def run():
         logging.info('starting hourly changes calculation')
 
         start = time.perf_counter()
-        hourly_changes_watermark, hourly_changes_fully_consumed = run_pipeline(
+        run_pipeline(
             spark=spark, 
             checkpoint_path=HOURLY_CHANGES_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -71,7 +72,7 @@ def run():
         logging.info('starting hourly bot activity calculation')
         
         start = time.perf_counter()
-        hourly_bot_activity_watermark, hourly_bot_activity_fully_consumed = run_pipeline(
+        run_pipeline(
             spark=spark, 
             checkpoint_path=HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -86,7 +87,7 @@ def run():
         logging.info('starting page edit count calculation')
                 
         start = time.perf_counter()
-        page_edit_counts_watermark, page_edit_counts_fully_consumed = run_pipeline(
+        run_pipeline(
             spark=spark, 
             checkpoint_path=PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -134,30 +135,6 @@ def run():
                     f'{time.perf_counter() - start_data_marts:.2f} seconds')
     finally:
         spark.stop()
-
-    result = {
-        'hourly_changes_watermark': (
-            hourly_changes_watermark.isoformat()
-            if hourly_changes_watermark is not None
-            else None
-        ),
-        'hourly_bot_activity_watermark': (
-            hourly_bot_activity_watermark.isoformat()
-            if hourly_bot_activity_watermark is not None
-            else None
-        ),
-        'page_edit_counts_watermark': (
-            page_edit_counts_watermark.isoformat()
-            if page_edit_counts_watermark is not None
-            else None
-        ),
-        'hourly_changes_fully_consumed': hourly_changes_fully_consumed,
-        'hourly_bot_activity_fully_consumed': hourly_bot_activity_fully_consumed,
-        'page_edit_counts_fully_consumed': page_edit_counts_fully_consumed,
-    }
-
-    with open('/tmp/task_result.pkl', 'wb') as file:
-        pickle.dump(result, file)
 
 
 if __name__ == '__main__':

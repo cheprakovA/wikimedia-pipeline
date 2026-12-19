@@ -26,6 +26,20 @@ The pipeline was restarted without collecting new events or modifying checkpoint
 | Top edited pages | 287 | 292 |
 | Activity spikes | 80 | 82 |
 
+### Validation
+
+- No duplicate `(wiki, id)` keys in Silver.
+- Latest hourly aggregation quality check passed.
+- All Gold tables were updated.
+- Batch 20 checkpoint commit was created after restart.
+- Bronze and Silver Delta versions remained unchanged.
+
+### Limitations
+
+- Full validation of all Gold tables remains in the test backlog.
+- End-to-end exactly-once guarantees have not been established.
+- Abrupt process termination was not tested.
+
 ## Scenario 5: Incomplete Wikimedia Event
 
 **Status:** Passed
@@ -45,16 +59,32 @@ The pipeline was restarted without collecting new events or modifying checkpoint
 
 **Limitation:** The root cause of the incomplete source event remains unknown.
 
-### Validation
+## Collector reconnection
 
-- No duplicate `(wiki, id)` keys in Silver.
-- Latest hourly aggregation quality check passed.
-- All Gold tables were updated.
-- Batch 20 checkpoint commit was created after restart.
-- Bronze and Silver Delta versions remained unchanged.
+- Observed an HTTP ChunkedEncodingError during historical event consumption.
+- The collector handled the exception and resumed consumption using Last-Event-ID.
+- After reconnection, the eqiad partition position changed to offset: -1, while codfw continued timestamp-based consumption.
+- KafkaSSE uses -1 when timestamp-to-offset resolution returns no matching offset.
 
-### Limitations
+**Result:** Automatic reconnection and checkpoint updates were observed.
 
-- Full validation of all Gold tables remains in the test backlog.
-- End-to-end exactly-once guarantees have not been established.
-- Abrupt process termination was not tested.
+**Limitation:** Event loss during reconnection was not independently verified.
+
+## VACUUM Recovery Test
+
+**Date:** 2026-12-19
+
+**Scenario:** Validate checkpoint recovery after physical removal of files referenced by an unprocessed DELETE commit.
+
+| Validation | Result |
+|---|---|
+| Strict checkpoint validation rejects an unprocessed DELETE commit | PASS |
+| Relaxed validation accepts a delete-only commit | PASS |
+| VACUUM physically removes the deleted file | PASS |
+| Relaxed validation rejects an unprocessed INSERT commit | PASS |
+| Streaming query resumes from the existing checkpoint | PASS |
+| All four expected records are present without duplicates | PASS |
+
+**Result:** The streaming query successfully recovered after VACUUM using `skipChangeCommits=true`.
+
+**Limitations:** The test used an isolated synthetic Delta table with zero-hour retention. It validates the tested recovery scenario, not general VACUUM safety. Production retention remains seven days.

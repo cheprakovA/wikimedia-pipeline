@@ -16,6 +16,7 @@ def fail_dag():
 
 GENERAL_CONFIGURATION = {
     'image': 'wikimedia-pipeline:0.1',
+    'pool': 'wikimedia_spark',
     'docker_url': 'unix://var/run/docker.sock',
     'mount_tmp_dir': False,
     'auto_remove': 'success',
@@ -27,8 +28,7 @@ GENERAL_CONFIGURATION = {
         'SPARK_DRIVER_MEMORY': '4g',
         'SPARK_SHUFFLE_PARTITIONS': '2',
         'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
-        'SPARK_LOCAL_IP': '127.0.0.1',
-        'MAX_EVENTS': '10000'
+        'SPARK_LOCAL_IP': '127.0.0.1'
     },
     'private_environment': {
         'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),
@@ -79,13 +79,6 @@ def run_pipeline():
         retries=0,
     )
 
-    collect = DockerOperator(
-        task_id='collect',
-        command=['python', '-m', 'src.stages.collect_stage'],
-        do_xcom_push=False,
-        **GENERAL_CONFIGURATION
-    )
-
     bronze = DockerOperator(
         task_id='bronze',
         command=['python', '-m', 'src.stages.bronze_stage'],
@@ -96,37 +89,13 @@ def run_pipeline():
     silver = DockerOperator(
         task_id='silver',
         command=['python', '-m', 'src.stages.silver_stage'],
-        retrieve_output=True,
-        retrieve_output_path='/tmp/task_result.pkl',
-        do_xcom_push=True,
+        do_xcom_push=False,
         **GENERAL_CONFIGURATION
     )
 
     gold = DockerOperator(
         task_id='gold',
         command=['python', '-m', 'src.stages.gold_stage'],
-        retrieve_output=True,
-        retrieve_output_path='/tmp/task_result.pkl',
-        do_xcom_push=True,
-        **GENERAL_CONFIGURATION
-    )
-
-    retention = DockerOperator(
-        task_id='retention',
-        command=[
-            'python',
-            '-m',
-            'src.stages.retention_stage',
-            "{{ ti.xcom_pull(task_ids='silver') | tojson }}",
-            "{{ ti.xcom_pull(task_ids='gold') | tojson }}"
-        ],
-        do_xcom_push=False,
-        **GENERAL_CONFIGURATION
-    )
-
-    vacuum = DockerOperator(
-        task_id='vacuum',
-        command=['python', '-m', 'src.maintenance'],
         do_xcom_push=False,
         **GENERAL_CONFIGURATION
     )
@@ -144,17 +113,15 @@ def run_pipeline():
         retries=0,
     )
 
-    start_monitoring >> collect >> bronze >> silver >> gold >> retention >> vacuum >> stop_monitoring
+    start_monitoring >> bronze >> silver >> gold >> stop_monitoring
 
     [
         start_monitoring,
-        collect,
         bronze,
         silver,
         gold,
-        retention,
-        vacuum,
         stop_monitoring,
     ] >> watcher
+
 
 run_pipeline()

@@ -1,4 +1,3 @@
-import pickle
 import logging
 import time
 
@@ -19,16 +18,18 @@ logging.basicConfig(
 
 def run():
     logging.info('bronze -> silver processing')
+    start = time.perf_counter()
 
     spark = create_spark_session(
         app_name='WikimediaBronzeSilver',
     )
 
-    logging.info('spark configured')
+    logging.info('spark configured in '
+                 f'{time.perf_counter() - start:.2f} seconds')
 
     try:
         start = time.perf_counter()
-        bronze_is_consumed = run_pipeline(
+        run_pipeline(
             spark=spark,
             bronze_path=BRONZE_STREAMING_DATA_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
@@ -36,14 +37,9 @@ def run():
         )
 
         logging.info(f'bronze -> silver processing completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
+                     f'{time.perf_counter() - start:.2f} seconds')
     finally:
         spark.stop()
-
-    result = {'bronze_is_consumed': bronze_is_consumed}
-
-    with open('/tmp/task_result.pkl', 'wb') as file:
-        pickle.dump(result, file)
 
 
 if __name__ == '__main__':

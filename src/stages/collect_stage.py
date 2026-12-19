@@ -1,11 +1,10 @@
 import logging
-import time
 
 from src.streaming_collector import collect
 from src.s3_storage import create_s3_client, S3Storage
 from src.config import (
-    S3_BUCKET,
-    MAX_EVENTS,
+    S3_BUCKET,  
+    COLLECTOR_MAX_EVENTS_PER_SECOND,
     STREAMING_COLLECTOR_CHECKPOINT_KEY
 )
 
@@ -20,17 +19,15 @@ def run():
     client = create_s3_client()
     storage = S3Storage(client, S3_BUCKET)
 
-    logging.info(f'collecting {MAX_EVENTS} events from wiki api to kafka')
+    logging.info(f'starting continuous event collection')
 
-    start = time.perf_counter()
-    collect(
+    events_collected = collect(
         storage=storage, 
-        checkpoint_key=STREAMING_COLLECTOR_CHECKPOINT_KEY, 
-        max_events=MAX_EVENTS
+        checkpoint_key=STREAMING_COLLECTOR_CHECKPOINT_KEY,
+        max_events_per_second=COLLECTOR_MAX_EVENTS_PER_SECOND
     )
 
-    logging.info(f'collected {MAX_EVENTS} events in '
-                 f'{time.perf_counter() - start:.2f} seconds')
+    logging.info(f'collected {events_collected} events')
 
 
 if __name__ == '__main__':

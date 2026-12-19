@@ -14,16 +14,6 @@ from pyspark.sql.types import (BooleanType,
 from src.retention import is_source_fully_consumed
 from src.transformations import transform_bronze_to_silver
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s %(levelname)s %(message)s',
-)
-
-logging.getLogger('py4j').setLevel(logging.WARNING)
-logging.getLogger('botocore').setLevel(logging.WARNING)
-logging.getLogger('boto3').setLevel(logging.WARNING)
-logging.getLogger('urllib3').setLevel(logging.WARNING)
-
 
 BRONZE_SCHEMA = StructType([
     StructField('wiki',      StringType(),  True),

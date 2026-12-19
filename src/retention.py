@@ -2,6 +2,7 @@ from ast import literal_eval
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import time
 
 from delta import DeltaTable
 from pyspark.sql import SparkSession, Window
@@ -10,6 +11,7 @@ from pyspark.sql.streaming.query import StreamingQuery
 
 from src.s3_storage import S3Storage
 from src.manifest import load_manifest, get_delta_version
+from src.checkpoins import get_latest_committed_batch_id
 
 
 def cleanup_raw_files(
@@ -250,8 +252,10 @@ def parse_delta_offset(offset_str: str) -> dict:
 def is_checkpoint_fully_consumed(
     spark: SparkSession,
     source_path: str,
-    checkpoint_path: str
+    checkpoint_path: str,
+    skip_change_commits: bool = False
 ) -> bool:
+    start = time.monotonic()
     offset_str = read_committed_offset(spark, checkpoint_path)
 
     if offset_str is None:
@@ -264,10 +268,110 @@ def is_checkpoint_fully_consumed(
         
     source_version = get_delta_version(spark, source_path)
 
-    is_consumed = (
-        offset_data['isStartingVersion'] is False
-            and offset_data['reservoirVersion'] > source_version
-            and offset_data['reservoirId'] == source_id
+    if (
+        offset_data['isStartingVersion']
+        or offset_data['reservoirId'] != source_id
+    ):
+        return False
+
+    if skip_change_commits:
+        is_consumed = all(
+            is_delete_only_commit(spark, source_path, version)
+            for version in range(
+                offset_data['reservoirVersion'],
+                source_version + 1
+            )
+        )
+    else:
+        is_consumed = offset_data['reservoirVersion'] > source_version
+
+    logging.info(
+        'checkpoint: %s <reservoirVersion=%s, source_version=%s, '
+        'isStartingVersion=%s, id_matches=%s, consumed=%s>',
+        checkpoint_path,
+        offset_data['reservoirVersion'],
+        source_version,
+        offset_data['isStartingVersion'],
+        offset_data['reservoirId'] == source_id,
+        is_consumed
     )
+    logging.info(f'checkpoint {checkpoint_path} validated in '
+                 f'{time.monotonic() - start:.2f} seconds')
 
     return is_consumed
+
+
+def is_delete_only_commit(
+    spark: SparkSession,
+    source_path: str,
+    version: int
+) -> bool:
+    has_remove = False
+
+    hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
+    jvm = spark.sparkContext._jvm
+
+    delta_log = jvm.org.apache.hadoop.fs.Path(
+        f'{source_path}/_delta_log/{version:020d}.json'
+    )
+
+    fs = delta_log.getFileSystem(hadoop_conf)
+
+    if not fs.exists(delta_log):
+        return False
+
+    stream = fs.open(delta_log)
+
+    try:
+        commit_str = jvm.org.apache.commons.io.IOUtils.toString(
+            stream, 'UTF-8'
+        ).strip()
+
+        for line in commit_str.splitlines():
+            action = json.loads(line)
+
+            if set(action) == {'commitInfo'}:
+                continue
+
+            if (
+                set(action) == {'remove'}
+                and action['remove'].get('dataChange') is True
+            ):
+                has_remove = True
+            else:
+                return False
+    finally:
+        stream.close()
+
+    return has_remove
+
+
+def read_committed_watermark(
+    storage: S3Storage, 
+    checkpoint_key: str
+) -> datetime | None:
+    max_batch_id = get_latest_committed_batch_id(
+        storage, checkpoint_key
+    )
+
+    if max_batch_id is None:
+        return None
+
+    commit_path = f'{checkpoint_key.rstrip("/")}/commits/{max_batch_id}'
+    latest_commit_raw = storage.read_text(commit_path)
+
+    if latest_commit_raw is not None:
+        latest_commit = json.loads(latest_commit_raw.split('\n')[1])
+        ms = latest_commit.get('nextBatchWatermarkMs')
+
+        if ms is not None and ms > 0:
+            watermark = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+
+            logging.info(
+                'checkpoint %s <batch_id=%s, watermark=%s>',
+                checkpoint_key, max_batch_id, watermark.isoformat()
+            )
+
+            return watermark
+    
+    return None
