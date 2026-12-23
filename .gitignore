@@ -1,6 +1,5 @@
 .env
 .vscode/
-scripts/
 benchmarks/baseline/
 data/
 __pycache__/

@@ -1,0 +1,41 @@
+from src.config import SILVER_STREAMING_DATA_S3_PATH, SILVER_GOLD_CDF_CHECKPOINT_KEY
+from src.manifest import get_delta_version, load_source_version
+from src.streaming_silver_to_gold import get_affected_hour_ranges, build_snapshot_predicate
+from src.transformations import hourly_changes_cdf, hourly_bot_activity_cdf, page_edit_counts_cdf
+from scripts.common import resources, read_delta, assert_same_rows, require
+
+
+def read_cdf(spark, path, start, end):
+    return spark.read.format('delta').option('readChangeFeed', 'true').option(
+        'startingVersion', start).option('endingVersion', end).load(path)
+
+
+def pending_cdf(spark, storage):
+    checkpoint = load_source_version(storage, SILVER_GOLD_CDF_CHECKPOINT_KEY)
+    require(checkpoint is not None, 'missing cdf checkpoint')
+    end = get_delta_version(spark, SILVER_STREAMING_DATA_S3_PATH)
+    require(checkpoint[0] <= end, 'checkpoint ahead of silver')
+    if checkpoint[0] == end:
+        return None
+    return read_cdf(spark, SILVER_STREAMING_DATA_S3_PATH, checkpoint[0] + 1, end)
+
+
+def check_snapshot_predicate(cdf, snapshot):
+    ranges = get_affected_hour_ranges(cdf)
+    filtered = snapshot.filter(build_snapshot_predicate(ranges))
+    for transform in (hourly_changes_cdf, hourly_bot_activity_cdf, page_edit_counts_cdf):
+        assert_same_rows(transform(cdf, filtered), transform(cdf, snapshot))
+
+
+def main():
+    with resources() as (spark, storage):
+        cdf = pending_cdf(spark, storage)
+        if cdf is None:
+            print('no pending cdf versions')
+        else:
+            cdf.groupBy('_commit_version', '_change_type').count().orderBy('_commit_version').show(truncate=False)
+            print(f'affected hour ranges: {get_affected_hour_ranges(cdf)}')
+
+
+if __name__ == '__main__':
+    main()
