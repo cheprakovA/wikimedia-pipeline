@@ -1,17 +1,34 @@
 import os
+from typing import Iterator
 from uuid import uuid4
 import pytest
 from pathlib import Path
 from datetime import datetime, timezone
 
 from delta import configure_spark_with_delta_pip
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.functions import to_timestamp
 
 from src.s3_storage import create_s3_client, S3Storage
+from src.streaming_silver_to_gold import CdfMartConfig
+from src.transformations import (
+    hourly_changes_cdf,
+    hourly_bot_activity_cdf,
+    page_edit_counts_cdf,
+    aggregate_hourly_changes,
+    aggregate_hourly_bot_activity,
+    aggregate_page_edit_counts,
+)
+
+
+SILVER_SCHEMA = '''
+    id long, wiki string, title string,
+    type string, bot boolean, event_timestamp string
+'''
 
 
 @pytest.fixture(scope='package')
-def spark():
+def spark() -> Iterator[SparkSession]:
     builder = (
         SparkSession.builder
             .master('local[2]')
@@ -61,23 +78,110 @@ def silver_path(spark: SparkSession, tmp_path: Path) -> str:
 
 
 @pytest.fixture
-def storage():
+def storage() -> Iterator[S3Storage]:
     client = create_s3_client()
     yield S3Storage(client, 'wikimedia-tests')
     client.close()
 
 
 @pytest.fixture
-def test_key(storage: S3Storage):
+def test_key(storage: S3Storage) -> Iterator[str]:
     key = f'tests/{uuid4().hex}.json'
     yield key
     storage.delete_object(key)
 
 
 @pytest.fixture
-def test_prefix(storage: S3Storage):
+def test_prefix(storage: S3Storage) -> Iterator[str]:
     prefix = f'tests/{uuid4().hex}/'
     yield prefix
 
     for key, _ in storage.list_objects(prefix):
         storage.delete_object(key)
+
+
+@pytest.fixture
+def initial_df(spark: SparkSession) -> DataFrame:
+    return spark.createDataFrame(
+        [
+            (1, 'enwiki', 'Python', 'edit', False, '2026-12-20 10:05:00'),
+            (2, 'enwiki', 'Python', 'edit', True, '2026-12-20 10:15:00'),
+            (3, 'enwiki', 'Spark', 'edit', False, '2026-12-20 11:10:00'),
+            (4, 'dewiki', 'Python', 'edit', True, '2026-12-20 10:20:00'),
+        ],
+        SILVER_SCHEMA
+    ).withColumn('event_timestamp', to_timestamp('event_timestamp'))
+
+
+@pytest.fixture
+def increment_df(spark: SparkSession) -> DataFrame:
+    return spark.createDataFrame(
+        [
+            (5, 'enwiki', 'Python', 'edit', True, '2026-12-20 10:30:00'),
+            (6, 'enwiki', 'Kafka', 'log', False, '2026-12-20 10:40:00'),
+            (7, 'enwiki', 'Spark', 'edit', False, '2026-12-20 12:10:00'),
+        ],
+        SILVER_SCHEMA
+    ).withColumn('event_timestamp', to_timestamp('event_timestamp'))
+
+
+@pytest.fixture
+def test_paths(test_prefix: str) -> dict[str, str]:
+    base_path = f's3a://wikimedia-tests/{test_prefix}'
+
+    return {
+        'silver': 
+            f'{base_path.removesuffix("/")}/silver',
+        'hourly_changes': 
+            f'{base_path.removesuffix("/")}/hourly_changes',
+        'hourly_bot_activity':
+            f'{base_path.removesuffix("/")}/hourly_bot_activity',
+        'page_edit_counts': 
+            f'{base_path.removesuffix("/")}/page_edit_counts',
+        'checkpoint_key': 
+            f'{test_prefix.removesuffix("/")}/checkpoint.json',
+    }
+
+
+@pytest.fixture
+def cdf_marts(test_paths: dict[str, str]) -> dict[str, CdfMartConfig]:
+    hourly_condition = (
+        'old_data.wiki = new_data.wiki AND '
+        'old_data.hour = new_data.hour'
+    )
+
+    return {
+        'hourly_changes': CdfMartConfig(
+            output_path=test_paths['hourly_changes'],
+            aggregation_function=hourly_changes_cdf,
+            merge_condition=hourly_condition,
+            backfill_function=aggregate_hourly_changes,
+        ),
+        'hourly_bot_activity': CdfMartConfig(
+            output_path=test_paths['hourly_bot_activity'],
+            aggregation_function=hourly_bot_activity_cdf,
+            merge_condition=hourly_condition,
+            backfill_function=aggregate_hourly_bot_activity,
+        ),
+        'page_edit_counts': CdfMartConfig(
+            output_path=test_paths['page_edit_counts'],
+            aggregation_function=page_edit_counts_cdf,
+            merge_condition=(
+                hourly_condition +
+                ' AND old_data.title = new_data.title'
+            ),
+            backfill_function=aggregate_page_edit_counts,
+        ),
+    }
+
+
+@pytest.fixture
+def cdf_silver_path(initial_df: DataFrame, 
+                    test_paths: dict[str, str]) -> str:
+    path = test_paths['silver']
+
+    initial_df.write.format('delta') \
+        .option('delta.enableChangeDataFeed', 'true') \
+        .save(path)
+
+    return path

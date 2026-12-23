@@ -1,11 +1,15 @@
-from datetime import datetime
 import logging
+from operator import itemgetter
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Callable
 
 from delta import DeltaTable
-from pyspark.sql import DataFrame, SparkSession, Window
-from pyspark.sql.functions import (asc, avg, coalesce, desc, lit, 
-                                   row_number, sum, col, count, when, window)
+from pyspark.sql import Column, DataFrame, SparkSession, Window
+from pyspark.sql.functions import (asc, avg, coalesce, date_format, date_trunc, 
+                                   desc, expr, lit, row_number, col, to_timestamp, 
+                                   min, max)
 
 from src.s3_storage import S3Storage
 from src.manifest import (get_delta_version, 
@@ -14,13 +18,42 @@ from src.manifest import (get_delta_version,
 from src.retention import is_source_fully_consumed
 
 
+@dataclass(frozen=True)
+class CdfMartConfig:
+    output_path: str
+    merge_condition: str
+    aggregation_function: Callable[[DataFrame, DataFrame], DataFrame]
+    backfill_function: Callable[[DataFrame], DataFrame]
+
+
+def merge_cdf_mart(
+    spark: SparkSession,
+    silver_cdf: DataFrame,
+    silver_snapshot: DataFrame,
+    output_path: str,
+    aggregation_function: Callable[[DataFrame, DataFrame], DataFrame],
+    merge_condition: str
+) -> None:
+    aggregated = aggregation_function(silver_cdf, silver_snapshot)
+
+    if DeltaTable.isDeltaTable(spark, output_path):
+        delta_table = DeltaTable.forPath(spark, output_path)
+        delta_table.alias('old_data') \
+            .merge(aggregated.alias('new_data'), merge_condition) \
+            .whenMatchedUpdateAll() \
+            .whenNotMatchedInsertAll() \
+            .execute()
+    else:
+        raise ValueError(f'gold table does not exist: {output_path}')
+
+
 def run_batch_mart(
     spark: SparkSession,
     storage: S3Storage,
     input_path: str,
     output_path: str,
     checkpoint_key: str,
-    transformation_function: Callable[..., None],
+    transformation_function: Callable[..., DataFrame],
     **kwargs
 ) -> None:
     current_version = get_delta_version(spark, input_path)
@@ -35,8 +68,19 @@ def run_batch_mart(
         logging.info('source version and parameters unchanged; '
                      f'skipping {output_path} calculation')
         return
+
+    source_df = spark.read.format('delta') \
+        .option('versionAsOf', current_version) \
+        .load(input_path)
+
+    result_df: DataFrame = transformation_function(
+        source_df, **kwargs
+    )
+    result_df.write.format('delta') \
+        .option('overwriteSchema', 'true') \
+        .mode('overwrite') \
+        .save(output_path)
     
-    transformation_function(spark, input_path, output_path, **kwargs)
     save_source_version(storage, checkpoint_key, current_version, **kwargs)
 
 
@@ -66,83 +110,6 @@ def process_batch(batch_df: DataFrame,
                 .save(output_path)
     finally:
         batch_df.unpersist()
-
-
-def aggregate_hourly_changes(silver_df: DataFrame) -> DataFrame:
-    return silver_df \
-        .groupBy(window('event_timestamp', '1 hour'), col('wiki')) \
-        .agg(count('*').alias('event_count'))
-
-
-def aggregate_hourly_bot_activity(silver_df: DataFrame) -> DataFrame:
-    return silver_df \
-        .withColumn('is_bot', when(col('bot') == True, 1).otherwise(0)) \
-        .groupBy(window('event_timestamp', '1 hour'), col('wiki')) \
-        .agg(
-            count('*').alias('event_count'),
-            sum('is_bot').alias('bot_count')
-        ) \
-        .withColumn('bot_ratio', col('bot_count') / col('event_count'))
-
-
-def aggregate_page_edit_counts(silver_df: DataFrame):    
-    aggregated = silver_df \
-        .where(col('type') == 'edit') \
-        .groupBy(
-            window('event_timestamp', '1 hour'), 
-            col('wiki'), 
-            col('title')
-        ) \
-        .agg(count('*').alias('edit_count')) \
-    
-    return aggregated
-
-
-def rank_top_edited_pages(spark: SparkSession, 
-                          input_path: str,
-                          output_path: str, 
-                          top_n: int = 10) -> None:
-    window = Window \
-        .partitionBy('wiki', 'window') \
-        .orderBy(desc('edit_count'), asc('title'))
-    
-    df = spark.read \
-        .format('delta') \
-        .load(input_path) \
-        .withColumn('rank', row_number().over(window)) \
-        .where(col('rank') <= top_n)
-
-    df.write \
-        .format('delta') \
-        .mode('overwrite') \
-        .save(output_path)
-
-
-def detect_activity_spikes(spark: SparkSession, 
-                           input_path: str,
-                           output_path: str,
-                           history_size: int = 3) -> None:
-    window = Window \
-        .partitionBy('wiki') \
-        .orderBy('window.start') \
-        .rowsBetween(-history_size, -1)
-
-    df = spark.read \
-        .format('delta') \
-        .load(input_path) \
-        .withColumn('avg_previous', avg('event_count').over(window)) \
-        .withColumn(
-            'is_spike', 
-            coalesce(
-                col('event_count') > 2 * col('avg_previous'), 
-                lit(False)
-            )
-        )
-
-    df.write \
-        .format('delta') \
-        .mode('overwrite') \
-        .save(output_path)
 
 
 def run_pipeline(spark: SparkSession, 
@@ -194,3 +161,138 @@ def run_pipeline(spark: SparkSession,
         return None, fully_consumed
     
     return datetime.fromisoformat(watermark), fully_consumed
+
+
+def get_affected_hour_ranges(silver_cdf: DataFrame) -> list[tuple[datetime, datetime]]:
+    changed_hours = silver_cdf \
+        .select(
+            date_trunc('hour', col('event_timestamp')).alias('hour')
+        ).distinct().orderBy('hour').collect()
+
+    changed_hours: list[datetime] = [row[0] for row in changed_hours]
+    changed_hours_intervals: list[tuple[datetime, datetime]] = []
+
+    if not changed_hours: return []
+
+    start = previous = changed_hours[0]    
+
+    for current in changed_hours[1:]:
+        if previous + timedelta(hours=1) != current:
+            changed_hours_intervals.append((start, previous))
+            start = current
+        previous = current
+
+    changed_hours_intervals.append((start, previous))
+
+    return changed_hours_intervals
+
+
+def build_snapshot_predicate(ranges: list[tuple[datetime, datetime]]) -> Column:
+    predicate = lit(False)
+
+    for start, end in ranges:
+        condition = (
+            (col('event_timestamp') >= lit(start)) &
+            (col('event_timestamp') < lit(end + timedelta(hours=1)))
+        )
+        predicate = predicate | condition
+
+    return predicate
+
+
+def build_merge_predicate(ranges: list[tuple[datetime, datetime]]) -> str:
+    conditions = []
+
+    for start, end in ranges:
+        start_ = start.strftime('%Y-%m-%d %H:%M:%S')
+        end_ = end.strftime('%Y-%m-%d %H:%M:%S')
+        conditions.append(
+            f"old_data.hour BETWEEN TIMESTAMP '{start_}'" 
+            f" AND TIMESTAMP '{end_}'"
+        )
+    
+    return f"({' OR '.join(conditions)})"
+
+
+def run_cdf_marts(
+    spark: SparkSession,
+    storage: S3Storage,
+    input_path: str,
+    marts: dict[str, CdfMartConfig],
+    checkpoint_key: str
+) -> None:
+    target_version = get_delta_version(spark, input_path)
+    last_processed_version, _ = (
+        load_source_version(storage, checkpoint_key) or (None, {})
+    )
+
+    if last_processed_version is None:
+        silver_snapshot = spark.read.format('delta') \
+            .option('versionAsOf', target_version) \
+            .load(input_path)
+
+        for name, mart in marts.items():
+            logging.info(f'backfilling mart: {name}')
+
+            mart_df = mart.backfill_function(silver_snapshot)
+            mart_df.write.format('delta') \
+                .option('overwriteSchema', 'true') \
+                .mode('overwrite') \
+                .save(mart.output_path)
+
+        save_source_version(storage, checkpoint_key, target_version)
+        return
+
+    if last_processed_version == target_version:
+        logging.info(f'source version unchanged; skipping')
+        return
+
+    if last_processed_version > target_version:
+        message = (
+            f'checkpoint version {last_processed_version} '
+            f'exceeds source version {target_version}'
+        )
+        logging.error(message)
+        raise ValueError(message)
+
+    silver_cdf = spark.read.format('delta') \
+        .option('readChangeFeed', 'true') \
+        .option('startingVersion', last_processed_version + 1) \
+        .option('endingVersion', target_version) \
+        .load(input_path)
+
+    hour_ranges = get_affected_hour_ranges(silver_cdf)
+
+    if not hour_ranges:
+        logging.info(
+            f'no cdf events in versions '
+            f'{last_processed_version + 1}-{target_version}; skipping marts'
+        )
+        save_source_version(storage, checkpoint_key, target_version)
+        return None
+
+    logging.info(f'affected hour ranges: {hour_ranges}')
+
+    silver_snapshot = spark.read.format('delta') \
+        .option('versionAsOf', target_version) \
+        .load(input_path) \
+        .filter(build_snapshot_predicate(hour_ranges))
+
+    merge_predicate = build_merge_predicate(hour_ranges)
+
+    for name, mart in marts.items():
+        logging.info(f'processing mart <{name}>')
+
+        start = time.perf_counter()
+        merge_cdf_mart(
+            spark, 
+            silver_cdf, 
+            silver_snapshot,
+            mart.output_path,
+            mart.aggregation_function,
+            f'{mart.merge_condition} AND {merge_predicate}'
+        )
+        logging.info(f'<{name}> calculation completed in '
+                     f'{time.perf_counter() - start:.2f} seconds')
+
+    save_source_version(storage, checkpoint_key, target_version)

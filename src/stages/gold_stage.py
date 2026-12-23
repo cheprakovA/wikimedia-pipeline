@@ -3,24 +3,28 @@ import time
 
 from src.spark_session import create_spark_session
 from src.streaming_silver_to_gold import (
-    run_pipeline,
+    CdfMartConfig,
+    run_cdf_marts,
+    run_batch_mart
+)
+from src.transformations import (
     aggregate_hourly_changes,
     aggregate_hourly_bot_activity,
     aggregate_page_edit_counts,
-    run_batch_mart,
+    hourly_changes_cdf,
+    hourly_bot_activity_cdf,
+    page_edit_counts_cdf,
     rank_top_edited_pages,
     detect_activity_spikes
 )
 from src.s3_storage import create_s3_client, S3Storage
 from src.config import (
     S3_BUCKET,
-    HOURLY_CHANGES_CHECKPOINT_S3_PATH,
-    HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
-    PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
-    TOP_EDITED_PAGES_CHECKPOINT_KEY,
-    ACTIVITY_SPIKES_CHECKPOINT_KEY,
+    SILVER_GOLD_CDF_CHECKPOINT_KEY,
+    TOP_EDITED_PAGES_CDF_CHECKPOINT_KEY,
+    ACTIVITY_SPIKES_CDF_CHECKPOINT_KEY,
     SILVER_STREAMING_DATA_S3_PATH,
-    GOLD_STREAMING_DATA_S3_PATH,
+    GOLD_CDF_DATA_S3_PATH,
     TOP_RANK_N,
     SPIKE_HISTORY_SIZE
 )
@@ -40,6 +44,8 @@ def run():
         'WikimediaSilverGold'
     )
 
+    spark.conf.set('spark.sql.shuffle.partitions', 8)
+
     logging.info('spark configured in '
                  f'{time.perf_counter() - start:.2f} seconds')
 
@@ -50,89 +56,85 @@ def run():
         start_data_marts = time.perf_counter()
 
         merge_condition = (
-            'old_data.wiki = new_data.wiki AND ' \
-            'old_data.window.start = new_data.window.start'
+            'old_data.wiki = new_data.wiki AND '
+            'old_data.hour = new_data.hour'
         )
 
-        logging.info('starting hourly changes calculation')
+        cdf_marts = {
+            'hourly_changes': CdfMartConfig(
+                output_path=GOLD_CDF_DATA_S3_PATH + '/hourly_changes',
+                merge_condition=merge_condition,
+                aggregation_function=hourly_changes_cdf,
+                backfill_function=aggregate_hourly_changes
+            ),
+            'hourly_bot_activity': CdfMartConfig(
+                output_path=GOLD_CDF_DATA_S3_PATH + '/hourly_bot_activity',
+                merge_condition=merge_condition,
+                aggregation_function=hourly_bot_activity_cdf,
+                backfill_function=aggregate_hourly_bot_activity
+            ),
+            'page_edit_counts': CdfMartConfig(
+                output_path=GOLD_CDF_DATA_S3_PATH + '/page_edit_counts',
+                merge_condition=(
+                    f'{merge_condition} AND old_data.title = new_data.title'
+                ),
+                aggregation_function=page_edit_counts_cdf,
+                backfill_function=aggregate_page_edit_counts
+            )         
+        }
+
+        logging.info(
+            'starting <hourly_changes, hourly_bot_activity, '
+            'page_edit_counts> calculation'
+        )
 
         start = time.perf_counter()
-        run_pipeline(
-            spark=spark, 
-            checkpoint_path=HOURLY_CHANGES_CHECKPOINT_S3_PATH,
-            silver_path=SILVER_STREAMING_DATA_S3_PATH,
-            gold_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_changes',
-            aggregation_function=aggregate_hourly_changes,
-            merge_condition=merge_condition
+        run_cdf_marts(
+            spark=spark,
+            storage=storage,
+            input_path=SILVER_STREAMING_DATA_S3_PATH,
+            marts=cdf_marts,
+            checkpoint_key=SILVER_GOLD_CDF_CHECKPOINT_KEY
         )
 
-        logging.info(f'hourly changes calculation completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
+        logging.info(f'<hourly_changes, hourly_bot_activity, ' 
+                     'page_edit_counts> calculation completed in '
+                     f'{time.perf_counter() - start:.2f} seconds')
 
-        logging.info('starting hourly bot activity calculation')
-        
-        start = time.perf_counter()
-        run_pipeline(
-            spark=spark, 
-            checkpoint_path=HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
-            silver_path=SILVER_STREAMING_DATA_S3_PATH,
-            gold_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_bot_activity',
-            aggregation_function=aggregate_hourly_bot_activity,
-            merge_condition=merge_condition
-        )
-
-        logging.info(f'hourly bot activity calculation completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
-
-        logging.info('starting page edit count calculation')
-                
-        start = time.perf_counter()
-        run_pipeline(
-            spark=spark, 
-            checkpoint_path=PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
-            silver_path=SILVER_STREAMING_DATA_S3_PATH,
-            gold_path=GOLD_STREAMING_DATA_S3_PATH + '/page_edit_counts',
-            aggregation_function=aggregate_page_edit_counts,
-            merge_condition=merge_condition + ' AND old_data.title = new_data.title'
-        )
-
-        logging.info(f'page edit counts calculation completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
-
-        logging.info('starting top edited pages calculation')
+        logging.info('processing <top_edited_pages>')  
                         
         start = time.perf_counter()
         run_batch_mart(
             spark=spark,
             storage=storage,
-            input_path=GOLD_STREAMING_DATA_S3_PATH + '/page_edit_counts',
-            output_path=GOLD_STREAMING_DATA_S3_PATH + '/top_edited_pages',
-            checkpoint_key=TOP_EDITED_PAGES_CHECKPOINT_KEY,
+            input_path=GOLD_CDF_DATA_S3_PATH + '/page_edit_counts',
+            output_path=GOLD_CDF_DATA_S3_PATH + '/top_edited_pages',
+            checkpoint_key=TOP_EDITED_PAGES_CDF_CHECKPOINT_KEY,
             transformation_function=rank_top_edited_pages,
             top_n=TOP_RANK_N
         )
 
-        logging.info(f'top edited pages calculation completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
+        logging.info(f'<top_edited_pages> calculation completed in '
+                     f'{time.perf_counter() - start:.2f} seconds')
 
-        logging.info('starting activity spikes calculation')    
+        logging.info('processing <activity_spikes>')    
                                 
         start = time.perf_counter()
         run_batch_mart(
             spark=spark,
             storage=storage,
-            input_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_changes',
-            output_path=GOLD_STREAMING_DATA_S3_PATH + '/detect_activity_spikes',
-            checkpoint_key=ACTIVITY_SPIKES_CHECKPOINT_KEY,
+            input_path=GOLD_CDF_DATA_S3_PATH + '/hourly_changes',
+            output_path=GOLD_CDF_DATA_S3_PATH + '/detect_activity_spikes',
+            checkpoint_key=ACTIVITY_SPIKES_CDF_CHECKPOINT_KEY,
             transformation_function=detect_activity_spikes,
             history_size=SPIKE_HISTORY_SIZE
         )
 
-        logging.info(f'activity spikes calculation completed in '
-                    f'{time.perf_counter() - start:.2f} seconds')
+        logging.info(f'<activity_spikes> calculation completed in '
+                     f'{time.perf_counter() - start:.2f} seconds')
 
         logging.info(f'silver -> gold processing completed in '
-                    f'{time.perf_counter() - start_data_marts:.2f} seconds')
+                     f'{time.perf_counter() - start_data_marts:.2f} seconds')
     finally:
         spark.stop()
 

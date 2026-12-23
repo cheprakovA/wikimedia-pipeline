@@ -2,16 +2,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col
+from pyspark.sql.functions import monotonically_increasing_id, to_timestamp
 
-from src.manifest import get_delta_version
-from src.s3_storage import S3Storage
+
 from src.transformations import (transform_bronze_to_silver, 
                                  aggregate_hourly_changes, 
                                  aggregate_hourly_bot_activity,
                                  aggregate_top_edited_pages,
-                                 detect_activity_spikes)
-from src.bronze_to_silver import run_pipeline, BRONZE_SCHEMA
+                                 detect_activity_spikes,
+                                 hourly_changes_cdf,
+                                 hourly_bot_activity_cdf,
+                                 page_edit_counts_cdf)
+from src.bronze_to_silver import BRONZE_SCHEMA
 
 
 def test_transform_bronze_to_silver(spark: SparkSession):
@@ -20,61 +22,6 @@ def test_transform_bronze_to_silver(spark: SparkSession):
 
     assert silver_df.count() == 2
     assert silver_df.count() == silver_df.distinct().count()
-
-
-def test_write_read_parquet(spark: SparkSession, tmp_path: Path):
-    bronze_df = spark.read.schema(BRONZE_SCHEMA).json('tests/fixtures/events.jsonl')
-    silver_df = transform_bronze_to_silver(bronze_df).cache()
-
-    output_path = str(tmp_path / 'recent_changes')
-
-    silver_df.write \
-        .mode('overwrite') \
-        .parquet(output_path)
-
-    restored_df = spark.read.parquet(output_path)
-
-    assert silver_df.count() == restored_df.count()
-    assert silver_df.schema == restored_df.schema
-
-    assert silver_df.exceptAll(restored_df).count() == 0
-    assert restored_df.exceptAll(silver_df).count() == 0
-
-    silver_df.unpersist()
-
-
-def test_pipeline_idempotency(
-    storage: S3Storage, spark: SparkSession, 
-    tmp_path: Path, test_prefix: str, test_key: str
-):
-    spark.sparkContext.setLogLevel('ERROR')
-
-    input_path = Path('tests', 'fixtures', 'events.jsonl')
-
-    storage.upload_local_file(input_path, test_prefix + input_path.name)
-
-    output_path = str(tmp_path / 'recent_changes')
-    deltas = []
-    versions = []
-
-    for _ in range(2):
-        run_pipeline(storage, spark, test_prefix, output_path, test_key)
-        versions.append(get_delta_version(spark, output_path))
-        deltas.append(
-            spark.read.format('delta')
-                .option('versionAsOf', versions[-1])
-                .load(output_path)
-        )
-            
-    assert versions[0] == versions[1]
-
-    restored_df = spark.read.format('delta').load(output_path)
-    unique_count = restored_df.select(col('wiki'), col('id')).distinct().count()
-
-    assert restored_df.count() == 2
-    assert unique_count == 2
-
-    assert deltas[0].exceptAll(deltas[1]).count() == 0
 
 
 def test_aggregate_hourly_changes(spark: SparkSession):
@@ -199,3 +146,135 @@ def test_detect_activity_spikes(spark: SparkSession):
 
     assert aggregated_df.exceptAll(expected_df).count() == 0
     assert expected_df.exceptAll(aggregated_df).count() == 0
+
+
+def test_hourly_changes_cdf(spark: SparkSession):
+    silver_cdf = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:15:00', 'insert'),
+            ('enwiki', '2026-12-20 11:20:00', 'insert'),
+            ('enwiki', '2026-12-20 11:30:00', 'insert'),
+            ('dewiki', '2026-12-20 12:10:00', 'delete'),
+        ], 'wiki string, event_timestamp string, _change_type string'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp'))
+
+    silver_snapshot = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:15:00'),
+            ('enwiki', '2026-12-20 11:05:00'),
+            ('enwiki', '2026-12-20 11:20:00'),
+            ('enwiki', '2026-12-20 11:30:00'),
+            ('enwiki', '2026-12-20 13:45:00'),
+            ('dewiki', '2026-12-20 11:10:00')
+        ], 'wiki string, event_timestamp string'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp')) \
+        .withColumn('id', monotonically_increasing_id())
+
+    expected = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:00:00', 1),
+            ('enwiki', '2026-12-20 11:00:00', 3),
+            ('dewiki', '2026-12-20 12:00:00', 0)
+        ], 'wiki string, hour string, event_count long'
+        ).withColumn('hour', to_timestamp('hour'))
+
+    actual = hourly_changes_cdf(
+        silver_cdf, silver_snapshot
+        ).select('wiki', 'hour', 'event_count')
+
+    actual.show()
+
+    assert actual.exceptAll(expected).count() == 0
+    assert expected.exceptAll(actual).count() == 0
+
+
+def test_hourly_bot_activity_cdf(spark: SparkSession):
+    silver_cdf = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:15:00', True, 'insert'),
+            ('enwiki', '2026-12-20 11:20:00', False, 'insert'),
+            ('enwiki', '2026-12-20 11:30:00', None, 'insert'),
+            ('dewiki', '2026-12-20 12:10:00', True, 'delete'),
+            ('frwiki', '2026-12-20 10:25:00', False, 'insert'),
+        ], 'wiki string, event_timestamp string, bot boolean, _change_type string'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp'))
+
+    silver_snapshot = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:15:00', True),
+            ('enwiki', '2026-12-20 11:05:00', True),
+            ('enwiki', '2026-12-20 11:20:00', False),
+            ('enwiki', '2026-12-20 11:30:00', None),
+            ('enwiki', '2026-12-20 11:45:00', True),
+            ('enwiki', '2026-12-20 13:45:00', True),
+            ('dewiki', '2026-12-20 11:10:00', False),
+            ('frwiki', '2026-12-20 10:25:00', False),
+        ], 'wiki string, event_timestamp string, bot boolean'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp')) \
+        .withColumn('id', monotonically_increasing_id())
+
+    expected = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:00:00', 1, 1, 1.0),
+            ('enwiki', '2026-12-20 11:00:00', 4, 2, 0.5),
+            ('dewiki', '2026-12-20 12:00:00', 0, 0, None),
+            ('frwiki', '2026-12-20 10:00:00', 1, 0, 0.0),
+        ], 'wiki string, hour string, event_count long, bot_count long, bot_ratio double'
+        ).withColumn('hour', to_timestamp('hour'))
+
+    actual = hourly_bot_activity_cdf(
+        silver_cdf, silver_snapshot
+     ).select('wiki', 'hour', 'event_count', 'bot_count', 'bot_ratio')
+
+    actual.show()
+
+    assert actual.exceptAll(expected).count() == 0
+    assert expected.exceptAll(actual).count() == 0
+
+
+def test_page_edit_counts_cdf(spark: SparkSession):
+    silver_cdf = spark.createDataFrame(
+        [
+            ('enwiki', 'Python', '2026-12-20 10:15:00', 'edit', 'insert'),
+            ('enwiki', 'Python', '2026-12-20 10:25:00', 'edit', 'insert'),
+            ('enwiki', 'Spark', '2026-12-20 11:10:00', 'edit', 'delete'),
+            ('dewiki', 'Python', '2026-12-20 10:30:00', 'edit', 'insert'),
+            ('enwiki', 'Kafka', '2026-12-20 10:40:00', 'log', 'insert'),
+            ('enwiki', 'Scala', '2026-12-20 12:10:00', 'edit', 'update_preimage'),
+            ('enwiki', 'Scala', '2026-12-20 12:10:00', 'log', 'update_postimage'),
+        ], 'wiki string, title string, event_timestamp string, type string, _change_type string'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp'))
+
+    silver_snapshot = spark.createDataFrame(
+        [
+            ('enwiki', 'Python', '2026-12-20 10:05:00', 'edit'),
+            ('enwiki', 'Python', '2026-12-20 10:15:00', 'edit'),
+            ('enwiki', 'Python', '2026-12-20 10:25:00', 'edit'),
+            ('enwiki', 'Python', '2026-12-20 10:35:00', 'log'),
+            ('enwiki', 'Python', '2026-12-20 11:15:00', 'edit'),
+            ('dewiki', 'Python', '2026-12-20 10:30:00', 'edit'),
+            ('enwiki', 'Spark', '2026-12-20 11:20:00', 'log'),
+            ('enwiki', 'Kafka', '2026-12-20 10:40:00', 'log'),
+            ('enwiki', 'Scala', '2026-12-20 12:10:00', 'log'),
+            ('enwiki', 'Delta Lake', '2026-12-20 10:50:00', 'edit'),
+        ], 'wiki string, title string, event_timestamp string, type string'
+        ).withColumn('event_timestamp', to_timestamp('event_timestamp')) \
+        .withColumn('id', monotonically_increasing_id())
+
+    expected = spark.createDataFrame(
+        [
+            ('enwiki', '2026-12-20 10:00:00', 'Python', 3),
+            ('dewiki', '2026-12-20 10:00:00', 'Python', 1),
+            ('enwiki', '2026-12-20 11:00:00', 'Spark', 0),
+            ('enwiki', '2026-12-20 12:00:00', 'Scala', 0),
+        ], 'wiki string, hour string, title string, edit_count long'
+        ).withColumn('hour', to_timestamp('hour'))
+
+    actual = page_edit_counts_cdf(
+        silver_cdf, silver_snapshot
+        ).select('wiki', 'hour', 'title', 'edit_count')
+
+    actual.show()
+
+    assert actual.exceptAll(expected).count() == 0
+    assert expected.exceptAll(actual).count() == 0

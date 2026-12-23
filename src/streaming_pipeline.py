@@ -7,10 +7,12 @@ from src.kafka_to_bronze import run_pipeline as kafka_to_bronze
 from src.streaming_bronze_to_silver import run_pipeline as bronze_to_silver
 from src.streaming_silver_to_gold import (
     run_pipeline as silver_to_gold,
-    aggregate_hourly_changes,
-    aggregate_hourly_bot_activity,
-    aggregate_page_edit_counts,
-    run_batch_mart,
+    run_batch_mart
+)
+from src.transformations import (
+    aggregate_hourly_changes_streaming,
+    aggregate_hourly_bot_activity_streaming,
+    aggregate_page_edit_counts_streaming,
     rank_top_edited_pages,
     detect_activity_spikes
 )
@@ -105,7 +107,7 @@ def run():
             checkpoint_path=HOURLY_CHANGES_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
             gold_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_changes',
-            aggregation_function=aggregate_hourly_changes,
+            aggregation_function=aggregate_hourly_changes_streaming,
             merge_condition=merge_condition
         )
 
@@ -120,7 +122,7 @@ def run():
             checkpoint_path=HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
             gold_path=GOLD_STREAMING_DATA_S3_PATH + '/hourly_bot_activity',
-            aggregation_function=aggregate_hourly_bot_activity,
+            aggregation_function=aggregate_hourly_bot_activity_streaming,
             merge_condition=merge_condition
         )
 
@@ -135,7 +137,7 @@ def run():
             checkpoint_path=PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
             silver_path=SILVER_STREAMING_DATA_S3_PATH,
             gold_path=GOLD_STREAMING_DATA_S3_PATH + '/page_edit_counts',
-            aggregation_function=aggregate_page_edit_counts,
+            aggregation_function=aggregate_page_edit_counts_streaming,
             merge_condition=merge_condition + ' AND old_data.title = new_data.title'
         )
 

@@ -3,11 +3,12 @@ services:
     image: wikimedia-pipeline:0.1
     build: .
     environment:
+      TZ: UTC
       RETENTION_DAYS: "7"
       COLLECTOR_MAX_EVENTS_PER_SECOND: "100"
       SPARK_MASTER: "local[4]"
       SPARK_DRIVER_MEMORY: "4g"
-      SPARK_SHUFFLE_PARTITIONS: "2"
+      SPARK_SHUFFLE_PARTITIONS: "8"
       SPARK_EVENT_LOG_DIR: file:///app/data/spark-events
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}

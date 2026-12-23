@@ -180,3 +180,26 @@ PAGE_EDIT_COUNTS_CHECKPOINT_KEY = getenv(
 PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH = to_s3_path(
     PAGE_EDIT_COUNTS_CHECKPOINT_KEY
 )
+
+
+# --------------------- CDF Checkpoints ---------------------
+
+SILVER_GOLD_CDF_CHECKPOINT_KEY = getenv(
+    'SILVER_GOLD_CDF_CHECKPOINT_KEY',
+    f'{SILVER_GOLD_CHECKPOINT_KEY}/silver_gold_cdf.json'
+)
+TOP_EDITED_PAGES_CDF_CHECKPOINT_KEY = getenv(
+    'TOP_EDITED_PAGES_CDF_CHECKPOINT_KEY',
+    f'{SILVER_GOLD_CHECKPOINT_KEY}/top_edited_pages_cdf.json'
+)
+ACTIVITY_SPIKES_CDF_CHECKPOINT_KEY = getenv(
+    'ACTIVITY_SPIKES_CDF_CHECKPOINT_KEY',
+    f'{SILVER_GOLD_CHECKPOINT_KEY}/activity_spikes_cdf.json'
+)
+
+
+# ----------------------- CDF Data --------------------------
+
+GOLD_CDF_DATA_KEY = getenv('GOLD_CDF_DATA_KEY', 'data/gold_cdf')
+GOLD_CDF_PREFIX = f'{GOLD_CDF_DATA_KEY.rstrip("/")}/'
+GOLD_CDF_DATA_S3_PATH = to_s3_path(GOLD_CDF_DATA_KEY)

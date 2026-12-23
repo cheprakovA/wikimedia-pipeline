@@ -93,12 +93,12 @@ def run_pipeline():
         **GENERAL_CONFIGURATION
     )
 
-    gold = DockerOperator(
-        task_id='gold',
-        command=['python', '-m', 'src.stages.gold_stage'],
-        do_xcom_push=False,
-        **GENERAL_CONFIGURATION
-    )
+    # gold = DockerOperator(
+    #     task_id='gold',
+    #     command=['python', '-m', 'src.stages.gold_stage'],
+    #     do_xcom_push=False,
+    #     **GENERAL_CONFIGURATION
+    # )
 
     stop_monitoring = BashOperator(
         task_id='stop_monitoring',
@@ -113,13 +113,12 @@ def run_pipeline():
         retries=0,
     )
 
-    start_monitoring >> bronze >> silver >> gold >> stop_monitoring
+    start_monitoring >> bronze >> silver >> stop_monitoring
 
     [
         start_monitoring,
         bronze,
         silver,
-        gold,
         stop_monitoring,
     ] >> watcher
 
