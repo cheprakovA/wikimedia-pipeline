@@ -1,90 +1,60 @@
-# Pipeline Recovery Tests
+# Recovery, retention and VACUUM
 
-## Recovery scenarios
+## Safety model
 
-| Scenario | Result |
+| Operation | Preconditions | Effect |
+|---|---|---|
+| Bronze retention | Committed Bronze→Silver offset fully consumed (strict check) | Delete old Kafka-timestamp rows |
+| Silver retention | Valid finalized_before, exact Silver/CDF checkpoint equality, all three primary Gold tables exist | Delete rows strictly before boundary |
+| VACUUM | Bronze offset consumed or only verified delete-only commits remain; exact Silver/CDF checkpoint equality; all seven required tables exist | Physically remove eligible obsolete files; optional late-event table included |
+
+Bronze checkpoint validation checks the committed offset, Delta table ID and initial-snapshot state. Relaxed VACUUM validation accepts only commits containing data-changing removes and optional commitInfo, not adds or unknown actions. Missing commit JSON blocks cleanup. The current retention stage uses strict Bronze validation, while VACUUM uses the relaxed mode. Silver retention skips when Silver is ahead and fails on an invalid or ahead checkpoint. All VACUUM prerequisites are checked before the first deletion, but cleanup across tables is not atomic.
+
+Logical retention and physical file retention are separate. Bronze retention defaults to seven days; Silver follows the persisted seven-day finalization boundary. The eight production tables had no explicit `delta.deletedFileRetentionDuration` override, so the default seven-day obsolete-file retention applied. VACUUM does not delete active data or enforce a logical retention policy for late events. Old Gold paths are excluded from maintenance.
+
+## Automated validation
+
+| Area | Covered scenarios |
 |---|---|
-| Restart after Kafka ingestion | Passed |
-| Restart after Bronze ingestion | Passed |
-| Restart after Silver ingestion | Passed |
-| Failure after Silver MERGE, before checkpoint commit | Passed |
-| Incomplete Wikimedia Event | Passed |
+| CDF marts | Initial backfill, incremental changes, no changes, log-only events, failure after partial writes, missing Gold table |
+| Time predicates | Sparse affected-hour ranges and half-open snapshot boundaries |
+| Finalization | UTC validation, monotonic cutoff, exact boundary, late inserts, delete-only retention, no-change advancement, migration from checkpoint without boundary, retry after failure |
+| Late-event MERGE | Duplicate keys, earliest commit within batch, replay |
+| Silver retention | Missing/invalid checkpoint, ahead/behind versions, exact boundary preservation, missing Gold table |
+| VACUUM guards | Four CDF version cases; mocked stage with blocked/allowed checkpoints, optional late table and missing required table; Spark shutdown |
 
-## Micro-batch failure recovery
+Tests are in `tests/test_cdf_marts.py`, `tests/test_retention.py` and `tests/test_transformations.py`. The user reported targeted tests passing during development, including the final retention/VACUUM tests. This documentation update did not execute tests or verify the entire suite. Integration fixtures use `wikimedia-tests` and isolated prefixes; never target production data for destructive tests.
 
-An intentional exception was raised after a successful Delta MERGE.
+## Production evidence — December 24, 2026 (UTC)
 
-The pipeline was restarted without collecting new events or modifying checkpoints.
+### Finalization migration and logical retention
 
-| Table | Before restart | After restart |
+| Metric | Before retention | After retention |
 |---|---:|---:|
-| Bronze | 2460 | 2460 |
-| Silver | 2405 | 2405 |
-| Hourly changes | 80 | 82 |
-| Hourly bot activity | 80 | 82 |
-| Page edit counts | 1107 | 1133 |
-| Top edited pages | 287 | 292 |
-| Activity spikes | 80 | 82 |
+| Silver version | 1670 | 1671 |
+| Silver rows | 32,644,614 | 20,615,506 |
+| Rows eligible for deletion | 12,029,108 | 0 |
+| CDF checkpoint | 1670 | 1670 (before Gold consumes deletes) |
 
-### Validation
+The preview predicted the exact deletion count (36.85% of Silver). Gold then consumed Silver v1671, advanced the boundary from December 17 05:00 to 06:00 UTC, and preserved all five Gold tables at v6. Full Gold consistency passed. This validates preservation of the observed finalized aggregates, not completeness of historical Wikimedia data.
 
-- No duplicate `(wiki, id)` keys in Silver.
-- Latest hourly aggregation quality check passed.
-- All Gold tables were updated.
-- Batch 20 checkpoint commit was created after restart.
-- Bronze and Silver Delta versions remained unchanged.
+### Physical cleanup
 
-### Limitations
+| Table | Initial DRY RUN | Subsequent DRY RUN |
+|---|---:|---:|
+| Bronze | 606 | 0 |
+| Silver | 459 | 1 |
+| Five Gold tables | 0 | 0 |
+| Late events | 0 | 0 |
 
-- Full validation of all Gold tables remains in the test backlog.
-- End-to-end exactly-once guarantees have not been established.
-- Abrupt process termination was not tested.
+The Silver VACUUM log reported deletion of 458 files and directories. The remaining eligible file was not investigated further; eligibility can change with time. The supplied output does not include the exact Bronze deletion log, so the table reports observed dry-run counts rather than claiming an exact physical deletion count for Bronze.
 
-## Scenario 5: Incomplete Wikimedia Event
+After VACUUM, Silver and checkpoint were v1676 and all five Gold tables v10. Following the next main DAG run, Silver and checkpoint reached v1677, all five Gold tables v11, and the user reported all quality checks passing. The finalization boundary was December 17 08:00 UTC. This is evidence of successful continuation after physical cleanup.
 
-**Status:** Passed
+## Quality checks and recovery procedure
 
-**Failure:** An incoming event contained only `$schema` and `meta` fields. The Kafka producer raised `KeyError` because the `wiki` field was missing.
+`check_gold_quality full` pins Silver to the CDF checkpoint and reads captured Gold versions. It compares open-hour totals and distributions, and checks dependent marts against their source versions and parameters. Run with writers stopped; it does not validate finalized historical counts against deleted Silver records.
 
-**Fix:**
-- Replaced mandatory key access with `event.get('wiki')`.
-- Added diagnostic logging for incomplete events.
-- Preserved incomplete events in Bronze for further investigation.
+On a partial Gold failure, preserve the checkpoint and rerun Gold; absolute MERGE values and insert-only late-event writes support replay. If required history is unavailable, a table is missing, or a checkpoint is lost, stop maintenance and investigate backups. Never automatically reset a checkpoint after retention: the existing backfill branch can overwrite historical Gold with only retained Silver data. Table recreation and cross-table atomicity are not handled by version equality alone.
 
-**Validation:**
-- Collector successfully processed an incomplete event.
-- All six Airflow tasks completed successfully.
-- Silver data quality and duplicate checks passed.
-- Gold aggregation validation passed.
-
-**Limitation:** The root cause of the incomplete source event remains unknown.
-
-## Collector reconnection
-
-- Observed an HTTP ChunkedEncodingError during historical event consumption.
-- The collector handled the exception and resumed consumption using Last-Event-ID.
-- After reconnection, the eqiad partition position changed to offset: -1, while codfw continued timestamp-based consumption.
-- KafkaSSE uses -1 when timestamp-to-offset resolution returns no matching offset.
-
-**Result:** Automatic reconnection and checkpoint updates were observed.
-
-**Limitation:** Event loss during reconnection was not independently verified.
-
-## VACUUM Recovery Test
-
-**Date:** 2026-12-19
-
-**Scenario:** Validate checkpoint recovery after physical removal of files referenced by an unprocessed DELETE commit.
-
-| Validation | Result |
-|---|---|
-| Strict checkpoint validation rejects an unprocessed DELETE commit | PASS |
-| Relaxed validation accepts a delete-only commit | PASS |
-| VACUUM physically removes the deleted file | PASS |
-| Relaxed validation rejects an unprocessed INSERT commit | PASS |
-| Streaming query resumes from the existing checkpoint | PASS |
-| All four expected records are present without duplicates | PASS |
-
-**Result:** The streaming query successfully recovered after VACUUM using `skipChangeCommits=true`.
-
-**Limitations:** The test used an isolated synthetic Delta table with zero-hour retention. It validates the tested recovery scenario, not general VACUUM safety. Production retention remains seven days.
+Earlier streaming recovery experiments, including the isolated zero-hour VACUUM test, are preserved in [historical recovery notes](history/pre-cdf-recovery.md). Zero-hour retention is not a production setting.

@@ -1,106 +1,79 @@
 # Wikimedia Data Pipeline
 
-An end-to-end data engineering project for collecting, processing, and analyzing Wikipedia changes from Wikimedia EventStreams. The pipeline implements incremental stream processing, Delta Lake storage, event-time analytics, failure recovery, and automated orchestration on a cloud VPS.
+A hands-on data engineering project that continuously collects Wikimedia recent-change events, processes them incrementally, and maintains historical hourly analytics on a single Linux VPS. The project explores production-oriented trade-offs in streaming ingestion, Delta Lake change processing, recovery, storage lifecycle management and Spark performance.
 
-## Tech Stack
-
-- **Processing:** Python, PySpark, Spark SQL, Structured Streaming
-- **Messaging:** Apache Kafka
-- **Storage:** Delta Lake, SeaweedFS (S3-compatible object storage)
-- **Orchestration:** Apache Airflow 3, LocalExecutor, DockerOperator, PostgreSQL
-- **Infrastructure:** Docker Compose, Linux VPS
-- **Development and monitoring:** uv, Pytest, Spark History Server
+**Current architecture (December 2026):** continuous SSE ingestion, scheduled Structured Streaming for Bronze and Silver, and version-bounded Change Data Feed (CDF) processing for Gold.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    A[Wikimedia EventStreams] --> B[Python Collector]
-    B --> C[Apache Kafka]
-    C --> D[Bronze: Raw Delta Events]
-    D --> E[Silver: Validated and Deduplicated Events]
-    E --> F[Gold: Hourly Changes]
-    E --> G[Gold: Bot Activity]
-    E --> H[Gold: Page Edit Counts]
-    F --> I[Activity Spikes]
-    H --> J[Top Edited Pages]
-```
-
-All Delta tables and streaming checkpoints are stored in SeaweedFS. Kafka decouples event collection from processing. Spark runs in local mode on a single VPS, using finite Structured Streaming queries with the `availableNow` trigger.
-
-### Data Layers
-
-| Layer | Responsibility |
-| --- | --- |
-| Bronze | Preserve raw Kafka messages and ingestion metadata. |
-| Silver | Parse, validate, normalize, and deduplicate events using `(wiki, id)` as the business key. |
-| Gold | Maintain event-time aggregations and derived analytical marts. |
-
-The original batch pipeline is retained alongside the streaming implementation.
-
-## Orchestration
-
-```mermaid
 flowchart LR
-    A[Collect] --> B[Bronze] --> C[Silver] --> D[Gold] --> E[Retention] --> F[VACUUM]
+    SSE[Wikimedia EventStreams] --> C[Continuous Python collector]
+    C --> K[Kafka]
+    K --> B[Bronze Delta]
+    B --> S[Silver Delta]
+    S -->|Bounded CDF + pinned snapshot| G[Three primary Gold marts]
+    S -->|Closed-hour inserts| L[Silver late events]
+    G --> D[Top pages and activity spikes]
 ```
 
-Airflow runs in a separate Docker Compose environment. Each stage executes in an isolated container using DockerOperator.
+| Component | Execution model | Responsibility |
+|---|---|---|
+| Collector | Long-running Docker service | SSE reconnect, rate limiting, Kafka delivery and durable cursor |
+| Bronze | Spark `availableNow` | Raw JSON and Kafka metadata |
+| Silver | Spark `availableNow` + MERGE | Validation and deduplication by `(wiki, id)` |
+| Gold | Scheduled incremental batch | Recompute affected open hours using CDF and a pinned Silver snapshot |
+| Retention / VACUUM | Independent scheduled jobs | Safe logical deletion and physical file cleanup |
 
-| Setting | Value |
-| --- | --- |
-| Schedule | Every 15 minutes |
-| Events per collection | 100 |
-| Task retries | 2 |
-| Retry delay | 1 minute |
-| Maximum active DAG runs | 1 |
-| Catchup | Disabled |
-| Record retention | 7 days |
+All Delta tables and processing checkpoints live in SeaweedFS (S3-compatible storage). Kafka decouples continuous collection from scheduled Spark execution. Airflow orchestrates the processing stages every 30 minutes; collection does not wait for a DAG run.
 
-The collection size and execution frequency are deliberately limited to control resource usage. Scheduled execution is currently undergoing validation.
+## Why Change Data Feed?
 
-## Features
+The original Gold streaming aggregations used a ten-minute event-time watermark. A delayed source stream mixed with newer events advanced the watermark and caused valid historical changes to be discarded by Gold. On December 15, Silver contained 3,289,797 events while the old Gold hourly counts represented only 7.
 
-- SSE event collection with reconnect and checkpoint handling.
-- Kafka ingestion with an idempotent producer.
-- Incremental processing using Spark Structured Streaming and persistent checkpoints.
-- Silver deduplication using insert-only Delta MERGE operations.
-- Event-time aggregations with a 10-minute watermark.
-- Incremental Gold updates and source-version-based batch mart recalculation.
-- Checkpoint-aware record retention and Delta VACUUM.
-- Airflow task retries and processing-state exchange through XCom.
-- Spark event logs and performance monitoring through Spark History Server.
+The replacement uses Delta commit versions for progress and event timestamps for analytical grouping. CDF identifies affected keys; the corresponding Silver snapshot supplies the complete counts. Absolute-value MERGE operations make retries safe without adding the same changes twice. A persisted seven-day finalization boundary protects historical aggregates when Silver records expire; arrivals for closed hours are archived separately.
+
+See the [migration and design rationale](docs/cdf_migration.md) for the investigation, alternatives, algorithm and rollout.
 
 ## Analytics
 
-| Mart | Description |
-| --- | --- |
-| `hourly_changes` | Number of changes per wiki and hourly window. |
-| `hourly_bot_activity` | Bot activity counts and ratios per wiki and hour. |
-| `page_edit_counts` | Edit counts per page, wiki, and hour. |
-| `top_edited_pages` | Top 10 edited pages per wiki and hour. |
-| `detect_activity_spikes` | Activity exceeding twice the average of the previous three observed hourly windows. |
+| Mart | Grain / metric |
+|---|---|
+| `hourly_changes` | Wiki and UTC hour; all valid events |
+| `hourly_bot_activity` | Wiki and hour; total, bot count and ratio |
+| `page_edit_counts` | Wiki, hour and title; `type = edit` only |
+| `top_edited_pages` | Top 10 positive edit counts per wiki and hour |
+| `detect_activity_spikes` | Count greater than twice the mean of the previous three observed hourly rows |
 
-## Running the Pipeline
+## Selected measured results
 
-### Prerequisites
+| Experiment | Observed result |
+|---|---|
+| CDF aggregation rewrite | Median 61.06 s → 49.61 s (four paired runs, same input) |
+| Range-organized test table | Hour filter read 1 of 8 files instead of 8 |
+| MERGE target and snapshot predicates | Approximately 162 s → 90 s on a fixed experimental workload |
+| Production retention | 12,029,108 Silver rows removed; all five Gold versions unchanged after consuming deletes |
+| Production VACUUM | Physical deletion verified; subsequent pipeline and full Gold checks passed |
 
-- Docker Engine and Docker Compose.
-- Root project `.env` containing S3 credentials.
-- Airflow `.env` containing the database password, shared JWT secret, and Docker socket group ID.
+These are workload-specific observations, not general throughput guarantees. The range-organized table was experimental, not the production layout. See [benchmarks](docs/benchmarks.md) for configurations, raw measurements and limitations.
 
-### Start the data infrastructure
+## Stack and deployment
 
-From the repository root:
+Python 3.12, PySpark 4.1.4, Delta Lake 4.4.1, Kafka 4.4.0, Hadoop AWS 3.4.2, SeaweedFS, Airflow 3.4.0, PostgreSQL 16, Docker Compose, uv, pytest and Ruff. Versions reflect the supplied repository, not a claim about latest releases.
+
+VPS: 8 vCPUs, approximately 23 GiB RAM. Spark runs in `local[4]` with 4 GiB driver memory, eight shuffle partitions and a 6 GiB container memory limit. Spark History Server exposes execution metrics on loopback port 18080.
+
+## Running the project
+
+Configure root and Airflow `.env` files with deployment-specific credentials and settings; never commit them. Initialize the `wikimedia` bucket, `wikimedia-tests` bucket for integration tests, and `wikimedia.recentchange` Kafka topic (automatic topic creation is disabled).
 
 ```bash
 docker compose up -d seaweedfs kafka
 docker compose build pipeline
+docker compose up -d collector history-server
 ```
 
-Ensure the `wikimedia` S3 bucket and `wikimedia.recentchange` Kafka topic are initialized before running the pipeline.
-
-### Start Airflow
+Enable CDF on the Silver Delta table before the first Gold backfill (including on a fresh deployment after Silver creation). See [migration](docs/cdf_migration.md). The current Silver creation code does not enable CDF automatically.
 
 ```bash
 cd airflow
@@ -108,70 +81,42 @@ docker compose up airflow-init
 docker compose up -d postgres airflow-api-server airflow-scheduler airflow-dag-processor
 ```
 
-Open the Airflow UI on port `8080` using SSH port forwarding when working remotely. Enable the `wikimedia_pipeline` DAG to start scheduled execution.
+Create the Airflow pool `wikimedia_spark` with one slot. Configure the host monitoring SSH integration before enabling the main DAG. See [orchestration](docs/orchestration.md) for schedules and manual commands.
 
-### Manual streaming execution
-
-From the repository root, with the Airflow DAG paused and no active pipeline run:
+## Validation
 
 ```bash
-docker compose run --rm pipeline python -m src.streaming_pipeline
+uv sync --dev
+uv run --env-file .env pytest tests/test_cdf_marts.py tests/test_retention.py -v
+uv run ruff check .
 ```
 
-Do not run manual data-modifying commands concurrently with the Airflow pipeline.
+Run the following from the repository root while data writers are stopped:
 
-## Reliability and Data Safety
+```bash
+docker compose run --rm pipeline python -m scripts.check_gold_quality full
+docker compose run --rm pipeline python -m scripts.check_maintenance silver-retention-preview
+docker compose run --rm pipeline python -m scripts.check_vacuum_recovery vacuum-dry-run
+```
 
-- Collector progress is saved after Kafka producer delivery is confirmed.
-- Streaming checkpoints track committed processing progress across stages.
-- Silver MERGE operations prevent duplicate business keys during replay.
-- Retention checks committed downstream offsets before removing Bronze and Silver records.
-- Watermarks constrain deletion of records required for event-time aggregations.
-- VACUUM checks downstream checkpoint progress before removing eligible obsolete files.
-- Sequential orchestration and a single active DAG run prevent overlap within the main DAG.
-
-## Validation and Performance
-
-The following scenarios have been tested:
-
-- Recovery after interruption between collection, Bronze ingestion, and Silver processing.
-- Recovery after a simulated failure following a Silver Delta MERGE commit.
-- Silver duplicate checks and latest-window Gold aggregation consistency checks.
-- Full six-stage Airflow DAG execution and simulated task failure with retries.
-- VACUUM execution across all seven Delta tables (no eligible files deleted during the observed run).
-
-The project has been deployed to a Linux VPS with 8 vCPUs and approximately 23 GiB of RAM. Spark uses `local[4]` with 4 GiB of driver memory and a 6 GiB pipeline container memory limit.
+The CDF and maintenance scenarios were exercised during development; the full repository test suite has not been independently verified for this documentation update.
 
 ## Documentation
 
-- [Data model](docs/data_model.md)
-- [Recovery tests](docs/recovery_tests.md)
+- [CDF migration and architecture decisions](docs/cdf_migration.md)
+- [Data model and storage](docs/data_model.md)
+- [Orchestration and operations](docs/orchestration.md)
+- [Retention, VACUUM and recovery](docs/recovery_tests.md)
 - [Performance benchmarks](docs/benchmarks.md)
-- [Airflow orchestration](docs/orchestration.md)
-- [Test backlog](docs/test_backlog.md)
+- [Remaining engineering work](docs/test_backlog.md)
+- [Diagnostic scripts](scripts/README.md)
 
-## Roadmap
+## Current limitations and roadmap
 
-- [x] Batch pipeline and Delta Lake storage
-- [x] S3-compatible storage integration
-- [x] Kafka integration
-- [x] Spark Structured Streaming
-- [x] Event-time processing and watermarking
-- [x] Streaming recovery tests
-- [x] Cloud VPS deployment
-- [x] Airflow orchestration and task retries
-- [x] Checkpoint-aware retention and VACUUM integration
-- [ ] Validate consecutive scheduled DAG runs
-- [ ] Verify physical file deletion through VACUUM
-- [ ] Extend automated integration and data quality tests
-- [ ] Add cross-process execution locking
-- [ ] Improve monitoring and alerting
+- Single-node deployment; no high availability or global lock for manual writers.
+- Continuous ingestion is rate-limited; complete source coverage and end-to-end exactly-once delivery are not established.
+- Closed hours are not automatically corrected; late-event reconciliation and retention policy remain future work.
+- Historical Gold cannot be reconstructed from expired Silver alone. Checkpoint loss requires controlled recovery, not an automatic backfill.
+- Next priorities: checkpoint and event-lag monitoring, storage growth, late-event metrics, recovery hardening, full regression testing and production file-layout optimization.
 
-## Current Limitations
-
-- The pipeline processes bounded samples rather than continuously ingesting the full Wikimedia event stream.
-- Single-node deployment does not provide high availability.
-- External manual executions are not protected by a global lock.
-- XCom state is extracted from container output, which is sensitive to log ordering.
-- Recovery tests do not establish end-to-end exactly-once delivery.
-- Full historical Gold consistency and physical VACUUM deletion require further validation.
+The original batch and watermark-based streaming modules remain in the repository for historical experiments; use `src.stages.*` for the current deployment.

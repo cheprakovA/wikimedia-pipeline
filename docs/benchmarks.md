@@ -1,4 +1,12 @@
-# Performance benchmark: Delta Lake snapshot partitions
+# Performance benchmarks
+
+[Current CDF experiments](#cdf-optimization-experiments-december-2026) | [Historical experiments](#historical-batch-and-streaming-experiments)
+
+## Historical batch and streaming experiments
+
+The following results describe earlier architectures, not the current continuous collector and CDF pipeline.
+
+### Delta Lake snapshot partitions
 
 **Date:** 2026-11-24 (log timestamps).
 
@@ -197,4 +205,96 @@ The conservative safety check remains unchanged.
 - Collect VPS resource utilization metrics.
 - Investigate VS Code Remote SSH performance impact.
 - Optimize Retention and VACUUM scheduling.
-- Repeat the benchmark with 10,000 events per run under comparable
+- Repeat the benchmark with 10,000 events per run under comparable conditions.
+## CDF optimization experiments (December 2026)
+
+The following measurements were recorded during development discussions and Spark UI inspection. Unlike the earlier archived benchmark logs, raw event logs for these experiments are not included in the supplied repository. Values are reported observations, not independently rerun measurements.
+
+### 1. Recompute affected keys with one left join
+
+Fixed Silver snapshot v1564 and CDF v1564, same Spark session, alternating execution order. Each result was cached and materialized with count; bidirectional `exceptAll` checks returned no differences. Old plan used two snapshot scans, three CDF scans and five exchanges; new formatted plan showed one snapshot scan, one CDF scan and two exchanges. These are plan observations, not proof of actual AQE scan reuse.
+
+| Pair | Old (s) | New (s) | Order |
+|---|---:|---:|---|
+| 1 | 86.514 | 98.194 | New first |
+| 2 | 61.665 | 41.593 | New first |
+| 3 | 58.511 | 43.475 | Old first |
+| 4 | 60.453 | 55.736 | Old first |
+| Median | 61.059 | 49.606 | — |
+| Mean | 66.786 | 59.750 | — |
+
+Median reduction 18.8% (1.23x speedup). Variability was substantial; the first pair regressed. Other two marts adopted the same pattern and passed correctness tests, but were not separately benchmarked.
+
+### 2. Shuffle parallelism
+
+Same approximately 14.37 million shuffle records, Spark local[4]. Representative task metrics:
+
+| Shuffle partitions | Task duration | Peak execution memory | Memory spill | Disk spill |
+|---:|---:|---:|---:|---:|
+| 2 | 31 s | 848 MiB | 1.4 GiB | 270.4 MiB |
+| 4 | 12 s | 648 MiB | 408 MiB | 75.4 MiB |
+| 8 | 5 s | 408 MiB | 216 MiB | 26 MiB |
+
+Eight partitions run in two waves on four cores. Task duration is not total job duration. Selected eight to reduce per-task pressure; snapshot partitions remain two.
+
+### 3. Delta file layout and data skipping
+
+Production page_edit_counts v3 had eight files, all spanning December 13–23. Created a separate test table with `repartitionByRange(8, 'hour')`, yielding non-overlapping hour ranges. Filtering December 22 15:00 returned equal counts.
+
+| Metric | Production layout | Experimental range layout |
+|---|---:|---:|
+| Files read | 8 | 1 |
+| File bytes read | 278.5 MiB | 34.7 MiB |
+| Scan output rows | 13,775,579 | 1,660,915 |
+| Scan time | 3.0 s | 113 ms |
+
+This demonstrates Delta file-level skipping, not solely Parquet row-group filtering. Production layout was not changed.
+
+On the range table, a 100-row update for the same hour was tested before and after restoring the baseline and adding an explicit target-hour predicate:
+
+| Metric | Key-only MERGE | With target predicate |
+|---|---:|---:|
+| Target files after skipping | 8 | 1 |
+| Target bytes | 294,465,797 | 36,414,779 |
+| Scan time | 9.5 s | 2.5 s |
+| Rewrite time | 5.6 s | 4.7 s |
+| Total MERGE | 15.5 s | 7.3 s |
+| Unmodified rows rewritten | 1,660,815 | 1,660,815 |
+
+File skipping reduced scanning, not rewrite amplification within the touched file.
+
+### 4. Dynamic target and source predicates
+
+Fixed CDF v1571–1655, snapshot v1655, experimental range table restored to v0 for each comparison. The affected range was December 20 11:00 through December 23 17:00 UTC (79 hours). Spark local[2], two shuffle partitions; one run per variant. MERGE updated 4,313,759 rows on the replay workload.
+
+| Metric | Baseline | Target predicate | Target + snapshot predicates |
+|---|---:|---:|---:|
+| Target files | 8 | 3 | 3 |
+| Target bytes | 280.8 MiB | 107.3 MiB | — |
+| Source materialization | 114 s | 108 s | 55.7 s |
+| Target scan | 30.5 s | 19.1 s | 17.2 s |
+| Rewrite | 17.8 s | 16.9 s | 18.8 s |
+| MERGE total | 162 s | 144 s | ~90 s |
+
+Target skipping reduced files by 62.5% and target bytes by 61.8%. Combined predicates reduced observed MERGE time by approximately 44% (1.8x). Bounds calculation was outside the MERGE timer. Snapshot metadata pruning reduced candidate files from 391 to 172; actual scan read 206.6 MiB and emitted 10,283,949 rows before a subsequent filter retained 5,123,800. Filtered and unfiltered aggregation outputs matched in both directions.
+
+Repeating the combined variant with eight shuffle partitions (local[2] unchanged) yielded approximately the same 90-second MERGE, materialization 50.3 s versus 55.7 s, and lower observed aggregate memory pressure. Spill metrics were absent in the tuned plan; absence is not definitive proof of zero spill. The output used eight files instead of two. Chose eight partitions for production local[4].
+
+### 5. Production observations
+
+| Silver target | Primary marts (s) | Top pages (s) | Spikes (s) | Gold processing total (s) |
+|---|---:|---:|---:|---:|
+| 1563 initial backfill | — | — | — | 110.13 |
+| 1564 incremental | — | — | — | 225.71 |
+| 1655 incremental | 194.03 | 9.11 | 2.62 | 205.76 |
+| 1655 unchanged | 13.80 | 0.91 | 0.81 | 15.52 |
+| Single-range run (target not recorded here) | 139.07 | 9.01 | 3.37 | 151.46 |
+| 1658 multi-range implementation | 80.65 | 13.25 | 3.70 | 97.60 |
+
+Gold processing totals exclude Spark startup. The single-range run included a historical outlier from 2014; the later run affected only two consecutive current hours. The 151.46 → 97.60 s observation is not a controlled speedup measurement. Startup varied substantially (roughly 18–50 seconds in these observations). No-change runs still pay version-check and initialization costs.
+
+The v1655 page-count MERGE rewrote 9,461,820 unmodified target rows while inserting 4,313,671 and updating 88; production file layout remains an optimization opportunity. The earlier v1564 MERGE rewrote 6,102,325 unmodified rows while inserting 222,574 and updating 490. Different workloads prevent direct performance comparison.
+
+### Reproduction and reporting
+
+Use isolated test tables, pin CDF and snapshot versions, restore the same target baseline, verify output equality, alternate execution order and record Spark configuration, input rows, file statistics, scan/rewrite metrics, startup and total wall time. Preserve raw event logs and distinguish single-run observations from repeated benchmarks. Never restore or overwrite production tables for a benchmark.
