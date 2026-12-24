@@ -1,5 +1,7 @@
 import argparse
+
 from delta import DeltaTable
+
 from scripts.common import resources
 
 
@@ -8,7 +10,11 @@ def table_details(spark, path):
 
 
 def table_history(spark, path, limit=5):
-    return DeltaTable.forPath(spark, path).history(limit).select('version', 'timestamp', 'operation', 'operationMetrics')
+    return (
+        DeltaTable.forPath(spark, path)
+        .history(limit)
+        .select('version', 'timestamp', 'operation', 'operationMetrics')
+    )
 
 
 def main():

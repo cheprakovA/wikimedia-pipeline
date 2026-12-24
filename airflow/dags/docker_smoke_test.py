@@ -1,20 +1,19 @@
+from datetime import UTC, datetime
 from os import getenv
-from datetime import datetime
 
-from airflow.sdk import dag
 from airflow.providers.docker.operators.docker import DockerOperator
-
+from airflow.sdk import dag
 from docker.types import Mount
 
 
 @dag(
     dag_id='docker_smoke_test',
-    start_date=datetime(2021, 1, 1), 
+    start_date=datetime(2021, 1, 1, tzinfo=UTC),
     schedule=None,
-    catchup=False
+    catchup=False,
 )
 def airflow_docker_operator():
-    docker_operator_task = DockerOperator(
+    DockerOperator(
         task_id='check_pipeline_container',
         image='wikimedia-pipeline:0.1',
         command=['python', '-m', 'src.streaming_pipeline'],
@@ -30,7 +29,7 @@ def airflow_docker_operator():
             'SPARK_SHUFFLE_PARTITIONS': '2',
             'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
             'SPARK_LOCAL_IP': '127.0.0.1',
-            'BENCHMARK_MODE': 'true'
+            'BENCHMARK_MODE': 'true',
         },
         private_environment={
             'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),

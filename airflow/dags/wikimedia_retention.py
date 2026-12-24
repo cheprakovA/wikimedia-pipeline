@@ -1,25 +1,21 @@
+from datetime import UTC, datetime, timedelta
 from os import getenv
-from datetime import datetime, timedelta
 
-from airflow.sdk import dag
 from airflow.providers.docker.operators.docker import DockerOperator
-
+from airflow.sdk import dag
 from docker.types import Mount
 
 
 @dag(
     dag_id='wikimedia_retention',
-    start_date=datetime(2026, 12, 1),
+    start_date=datetime(2026, 12, 1, tzinfo=UTC),
     schedule='20 */6 * * *',
-    default_args={
-        'retries': 1,
-        'retry_delay': timedelta(minutes=1)
-    },
+    default_args={'retries': 1, 'retry_delay': timedelta(minutes=1)},
     max_active_runs=1,
-    catchup=False
+    catchup=False,
 )
 def run_retention():
-    retention = DockerOperator(
+    DockerOperator(
         pool='wikimedia_spark',
         image='wikimedia-pipeline:0.1',
         task_id='retention',
@@ -35,7 +31,7 @@ def run_retention():
             'SPARK_DRIVER_MEMORY': '4g',
             'SPARK_SHUFFLE_PARTITIONS': '2',
             'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
-            'SPARK_LOCAL_IP': '127.0.0.1'
+            'SPARK_LOCAL_IP': '127.0.0.1',
         },
         private_environment={
             'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),

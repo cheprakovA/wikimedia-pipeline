@@ -6,3 +6,6 @@ __pycache__/
 airflow/.env
 airflow/logs/
 /airflow/ssh/
+.pytest_cache/
+.ruff_cache/
+.venv/

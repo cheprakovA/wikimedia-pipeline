@@ -22,4 +22,3 @@ def test_missing_fields():
     assert result['missing_counter']['wiki']['null'] == 0
     assert result['missing_counter']['wiki']['missing'] == 1
     assert result['missing_counter']['wiki']['empty'] == 0
-                           

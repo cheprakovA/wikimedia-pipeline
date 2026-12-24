@@ -1,46 +1,38 @@
 import logging
 
-from src.spark_session import create_spark_session
-from src.retention import (
-    vacuum_delta_table, 
-    is_checkpoint_fully_consumed
-)
 from src.config import (
-    BRONZE_STREAMING_DATA_S3_PATH,
-    SILVER_STREAMING_DATA_S3_PATH,
-    GOLD_STREAMING_DATA_S3_PATH,
     BRONZE_SILVER_CHECKPOINT_S3_PATH,
-    HOURLY_CHANGES_CHECKPOINT_S3_PATH,
+    BRONZE_STREAMING_DATA_S3_PATH,
+    GOLD_STREAMING_DATA_S3_PATH,
     HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH,
-    PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH
+    HOURLY_CHANGES_CHECKPOINT_S3_PATH,
+    PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,
+    SILVER_STREAMING_DATA_S3_PATH,
 )
+from src.logging_config import configure_logging
+from src.retention import is_checkpoint_fully_consumed, vacuum_delta_table
+from src.spark_session import create_spark_session
 
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s %(levelname)s %(name)s %(message)s',
-)
+logger = logging.getLogger(__name__)
 
 
 def run():
-    '''
+    """
     Run the vacuum process on the Delta tables.
-    '''
+    """
 
-    logging.info('vacuum processing')
+    logger.info('vacuum processing')
 
-    spark = create_spark_session(
-        app_name='WikimediaMaintenance'
-    )
+    spark = create_spark_session(app_name='WikimediaMaintenance')
 
-    logging.info('spark configured')
+    logger.info('spark configured')
 
     try:
         dependencies = [
-            (BRONZE_STREAMING_DATA_S3_PATH, BRONZE_SILVER_CHECKPOINT_S3_PATH,       True),
-            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_CHANGES_CHECKPOINT_S3_PATH,      True),
+            (BRONZE_STREAMING_DATA_S3_PATH, BRONZE_SILVER_CHECKPOINT_S3_PATH, True),
+            (SILVER_STREAMING_DATA_S3_PATH, HOURLY_CHANGES_CHECKPOINT_S3_PATH, True),
             (SILVER_STREAMING_DATA_S3_PATH, HOURLY_BOT_ACTIVITY_CHECKPOINT_S3_PATH, True),
-            (SILVER_STREAMING_DATA_S3_PATH, PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH,    True)
+            (SILVER_STREAMING_DATA_S3_PATH, PAGE_EDIT_COUNTS_CHECKPOINT_S3_PATH, True),
         ]
 
         for source, checkpoint, scc_flag in dependencies:
@@ -48,15 +40,16 @@ def run():
                 spark=spark,
                 source_path=source,
                 checkpoint_path=checkpoint,
-                skip_change_commits=scc_flag
+                skip_change_commits=scc_flag,
             )
 
             if fully_consumed is False:
-                logging.warning(f'checkpoint {checkpoint} is not fully consumed; '
-                                'skipping vacuum process')
+                logger.warning(
+                    f'checkpoint {checkpoint} is not fully consumed; skipping vacuum process'
+                )
                 return
 
-        logging.info('starting vacuum process')
+        logger.info('starting vacuum process')
 
         cleanup_tables = [
             BRONZE_STREAMING_DATA_S3_PATH,
@@ -69,12 +62,13 @@ def run():
         ]
 
         for table_path in cleanup_tables:
-            logging.info(f'vacuuming table: {table_path}')
+            logger.info(f'vacuuming table: {table_path}')
             vacuum_delta_table(spark, table_path)
-            logging.info(f'finished vacuuming table: {table_path}')
+            logger.info(f'finished vacuuming table: {table_path}')
     finally:
         spark.stop()
 
 
 if __name__ == '__main__':
+    configure_logging()
     run()

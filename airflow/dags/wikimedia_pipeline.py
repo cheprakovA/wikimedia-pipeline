@@ -1,12 +1,11 @@
+from datetime import UTC, datetime, timedelta
 from os import getenv
-from datetime import datetime, timedelta
 
-from airflow.sdk import dag
+from airflow.exceptions import AirflowException
 from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.providers.standard.operators.bash import BashOperator
 from airflow.providers.standard.operators.python import PythonOperator
-from airflow.exceptions import AirflowException
-
+from airflow.sdk import dag
 from docker.types import Mount
 
 
@@ -28,7 +27,7 @@ GENERAL_CONFIGURATION = {
         'SPARK_DRIVER_MEMORY': '4g',
         'SPARK_SHUFFLE_PARTITIONS': '2',
         'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
-        'SPARK_LOCAL_IP': '127.0.0.1'
+        'SPARK_LOCAL_IP': '127.0.0.1',
     },
     'private_environment': {
         'AWS_ACCESS_KEY_ID': getenv('AWS_ACCESS_KEY_ID', ''),
@@ -52,14 +51,11 @@ GENERAL_CONFIGURATION = {
 
 @dag(
     dag_id='wikimedia_pipeline',
-    start_date=datetime(2026, 12, 1),
+    start_date=datetime(2026, 12, 1, tzinfo=UTC),
     schedule='*/30 * * * *',
-    default_args={
-        'retries': 2,
-        'retry_delay': timedelta(minutes=1)
-    },
+    default_args={'retries': 2, 'retry_delay': timedelta(minutes=1)},
     max_active_runs=1,
-    catchup=False
+    catchup=False,
 )
 def run_pipeline():
     ssh_command = (
@@ -83,14 +79,14 @@ def run_pipeline():
         task_id='bronze',
         command=['python', '-m', 'src.stages.bronze_stage'],
         do_xcom_push=False,
-        **GENERAL_CONFIGURATION
+        **GENERAL_CONFIGURATION,
     )
-    
+
     silver = DockerOperator(
         task_id='silver',
         command=['python', '-m', 'src.stages.silver_stage'],
         do_xcom_push=False,
-        **GENERAL_CONFIGURATION
+        **GENERAL_CONFIGURATION,
     )
 
     # gold = DockerOperator(

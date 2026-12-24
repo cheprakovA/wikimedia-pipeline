@@ -1,16 +1,13 @@
-from datetime import datetime, timezone
+import json
 import logging
-from pathlib import Path
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 import requests
-import json
-
 from requests.exceptions import RequestException
 
-from src.manifest import load_checkpoint, save_checkpoint
 from src.s3_storage import S3Storage
-
 
 URL = 'https://stream.wikimedia.org/v2/stream/recentchange'
 
@@ -19,27 +16,27 @@ headers = {
     'Accept': 'text/event-stream',
 }
 
+logger = logging.getLogger(__name__)
 
-def collect(storage: S3Storage, 
-            checkpoint_key: str, 
-            raw_data_dir: Path, 
-            prefix: str,
-            max_events: int = 30) -> None:
-    '''
+
+def collect(
+    storage: S3Storage,
+    checkpoint_key: str,
+    raw_data_dir: Path,
+    prefix: str,
+    max_events: int = 30,
+) -> None:
+    """
     Collects streaming data from Wikimedia and saves it to S3.
-    '''
-    
-    dt_now = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    """
+
+    dt_now = datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')
     fname = f'event_{dt_now}.jsonl'
     full_path = raw_data_dir / fname
 
     checkpoint = storage.read_json(checkpoint_key)
 
-    last_event_id = (
-        checkpoint['last_event_id']
-        if checkpoint is not None
-        else None
-    )
+    last_event_id = checkpoint['last_event_id'] if checkpoint is not None else None
 
     attempts = 0
 
@@ -54,17 +51,15 @@ def collect(storage: S3Storage,
             if last_event_id is not None:
                 request_headers['Last-Event-ID'] = last_event_id
             try:
-                with requests.get(URL,
-                                  headers=request_headers,
-                                  stream=True, 
-                                  timeout=(5, 30)) as response:
-
+                with requests.get(
+                    URL, headers=request_headers, stream=True, timeout=(5, 30)
+                ) as response:
                     if response.status_code >= 400:
-                        logging.error(response.text)
-                    
+                        logger.error(response.text)
+
                     response.raise_for_status()
 
-                    for line in response.iter_lines(decode_unicode=True):                        
+                    for line in response.iter_lines(decode_unicode=True):
                         if line.startswith('id:'):
                             pending_event_id = line[3:].removeprefix(' ')
 
@@ -90,25 +85,23 @@ def collect(storage: S3Storage,
                             break
 
                     if count < max_events:
-                        logging.warning('stream closed unexpectedly')
+                        logger.warning('stream closed unexpectedly')
                         attempts += 1
                         if attempts < 5:
                             time.sleep(5)
 
             except RequestException:
-                logging.exception('connection failed')
+                logger.exception('connection failed')
                 attempts += 1
                 if attempts < 5:
                     time.sleep(5)
 
         if count < max_events:
             err_description = f'retry limit reached: collected {count} events'
-            logging.error(err_description)
+            logger.error(err_description)
             raise ConnectionError(err_description)
 
     storage.upload_local_file(full_path, prefix + full_path.name)
-    storage.write_json(checkpoint_key, 
-                       {'last_event_id': last_event_id})
+    storage.write_json(checkpoint_key, {'last_event_id': last_event_id})
 
     full_path.unlink()
-    

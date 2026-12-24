@@ -1,21 +1,18 @@
 import logging
-from operator import itemgetter
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Callable
 
 from delta import DeltaTable
-from pyspark.sql import Column, DataFrame, SparkSession, Window
-from pyspark.sql.functions import (asc, avg, coalesce, date_format, date_trunc, 
-                                   desc, expr, lit, row_number, col, to_timestamp, 
-                                   min, max)
+from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql.functions import col, date_trunc, lit
 
-from src.s3_storage import S3Storage
-from src.manifest import (get_delta_version, 
-                          load_source_version, 
-                          save_source_version)
+from src.manifest import get_delta_version, load_source_version, save_source_version
 from src.retention import is_source_fully_consumed
+from src.s3_storage import S3Storage
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -32,17 +29,15 @@ def merge_cdf_mart(
     silver_snapshot: DataFrame,
     output_path: str,
     aggregation_function: Callable[[DataFrame, DataFrame], DataFrame],
-    merge_condition: str
+    merge_condition: str,
 ) -> None:
     aggregated = aggregation_function(silver_cdf, silver_snapshot)
 
     if DeltaTable.isDeltaTable(spark, output_path):
         delta_table = DeltaTable.forPath(spark, output_path)
-        delta_table.alias('old_data') \
-            .merge(aggregated.alias('new_data'), merge_condition) \
-            .whenMatchedUpdateAll() \
-            .whenNotMatchedInsertAll() \
-            .execute()
+        delta_table.alias('old_data').merge(
+            aggregated.alias('new_data'), merge_condition
+        ).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
     else:
         raise ValueError(f'gold table does not exist: {output_path}')
 
@@ -54,92 +49,87 @@ def run_batch_mart(
     output_path: str,
     checkpoint_key: str,
     transformation_function: Callable[..., DataFrame],
-    **kwargs
+    **kwargs,
 ) -> None:
     current_version = get_delta_version(spark, input_path)
-    saved_version, params = (
-        load_source_version(storage, checkpoint_key) or (None, {})
-    )
+    saved_version, params = load_source_version(storage, checkpoint_key) or (None, {})
 
-    if (current_version == saved_version 
-            and kwargs == params
-            and DeltaTable.isDeltaTable(spark, output_path)):
-
-        logging.info('source version and parameters unchanged; '
-                     f'skipping {output_path} calculation')
+    if (
+        current_version == saved_version
+        and kwargs == params
+        and DeltaTable.isDeltaTable(spark, output_path)
+    ):
+        logger.info(f'source version and parameters unchanged; skipping {output_path} calculation')
         return
 
-    source_df = spark.read.format('delta') \
-        .option('versionAsOf', current_version) \
-        .load(input_path)
+    source_df = spark.read.format('delta').option('versionAsOf', current_version).load(input_path)
 
-    result_df: DataFrame = transformation_function(
-        source_df, **kwargs
+    result_df: DataFrame = transformation_function(source_df, **kwargs)
+    result_df.write.format('delta').option('overwriteSchema', 'true').mode('overwrite').save(
+        output_path
     )
-    result_df.write.format('delta') \
-        .option('overwriteSchema', 'true') \
-        .mode('overwrite') \
-        .save(output_path)
-    
+
     save_source_version(storage, checkpoint_key, current_version, **kwargs)
 
 
-def process_batch(batch_df: DataFrame, 
-                  batch_id: int,
-                  spark: SparkSession, 
-                  output_path: str,
-                  merge_condition: str) -> None:
+def process_batch(
+    batch_df: DataFrame,
+    batch_id: int,
+    spark: SparkSession,
+    output_path: str,
+    merge_condition: str,
+) -> None:
     batch_df.persist()
 
     try:
         if batch_df.isEmpty():
             return
-        
+
         is_delta = DeltaTable.isDeltaTable(spark, output_path)
 
         if is_delta:
             delta_table = DeltaTable.forPath(spark, output_path)
-            delta_table.alias('old_data') \
-                .merge(batch_df.alias('new_data'), merge_condition) \
-                .whenMatchedUpdateAll() \
-                .whenNotMatchedInsertAll() \
-                .execute()
+            delta_table.alias('old_data').merge(
+                batch_df.alias('new_data'), merge_condition
+            ).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
         else:
-            batch_df.write \
-                .format('delta') \
-                .save(output_path)
+            batch_df.write.format('delta').save(output_path)
     finally:
         batch_df.unpersist()
 
 
-def run_pipeline(spark: SparkSession, 
-                 checkpoint_path: str, 
-                 silver_path: str, 
-                 gold_path: str,
-                 aggregation_function: Callable[[DataFrame], DataFrame],
-                 merge_condition: str) -> tuple[datetime | None, bool]:
-    '''
+def run_pipeline(
+    spark: SparkSession,
+    checkpoint_path: str,
+    silver_path: str,
+    gold_path: str,
+    aggregation_function: Callable[[DataFrame], DataFrame],
+    merge_condition: str,
+) -> tuple[datetime | None, bool]:
+    """
     Run the streaming pipeline from silver to gold.
-    '''
+    """
 
-    silver_df = spark.readStream \
-        .format('delta') \
-        .option('skipChangeCommits', 'true') \
-        .load(silver_path) \
+    silver_df = (
+        spark.readStream.format('delta')
+        .option('skipChangeCommits', 'true')
+        .load(silver_path)
         .withWatermark('event_timestamp', '10 minutes')
+    )
 
     aggregated = aggregation_function(silver_df)
 
-    query = aggregated.writeStream \
-        .foreachBatch(
+    query = (
+        aggregated.writeStream.foreachBatch(
             lambda batch_df, batch_id: process_batch(
                 batch_df, batch_id, spark, gold_path, merge_condition
             )
-        ) \
-        .outputMode('update') \
-        .trigger(availableNow=True) \
-        .option('checkpointLocation', checkpoint_path) \
+        )
+        .outputMode('update')
+        .trigger(availableNow=True)
+        .option('checkpointLocation', checkpoint_path)
         .start()
+    )
 
     query.awaitTermination()
 
@@ -147,7 +137,7 @@ def run_pipeline(spark: SparkSession,
         spark=spark,
         query=query,
         source_path=silver_path,
-        checkpoint_path=checkpoint_path
+        checkpoint_path=checkpoint_path,
     )
 
     progress = query.lastProgress
@@ -159,22 +149,25 @@ def run_pipeline(spark: SparkSession,
 
     if watermark is None:
         return None, fully_consumed
-    
+
     return datetime.fromisoformat(watermark), fully_consumed
 
 
 def get_affected_hour_ranges(silver_cdf: DataFrame) -> list[tuple[datetime, datetime]]:
-    changed_hours = silver_cdf \
-        .select(
-            date_trunc('hour', col('event_timestamp')).alias('hour')
-        ).distinct().orderBy('hour').collect()
+    changed_hours = (
+        silver_cdf.select(date_trunc('hour', col('event_timestamp')).alias('hour'))
+        .distinct()
+        .orderBy('hour')
+        .collect()
+    )
 
     changed_hours: list[datetime] = [row[0] for row in changed_hours]
     changed_hours_intervals: list[tuple[datetime, datetime]] = []
 
-    if not changed_hours: return []
+    if not changed_hours:
+        return []
 
-    start = previous = changed_hours[0]    
+    start = previous = changed_hours[0]
 
     for current in changed_hours[1:]:
         if previous + timedelta(hours=1) != current:
@@ -191,9 +184,8 @@ def build_snapshot_predicate(ranges: list[tuple[datetime, datetime]]) -> Column:
     predicate = lit(False)
 
     for start, end in ranges:
-        condition = (
-            (col('event_timestamp') >= lit(start)) &
-            (col('event_timestamp') < lit(end + timedelta(hours=1)))
+        condition = (col('event_timestamp') >= lit(start)) & (
+            col('event_timestamp') < lit(end + timedelta(hours=1))
         )
         predicate = predicate | condition
 
@@ -206,12 +198,9 @@ def build_merge_predicate(ranges: list[tuple[datetime, datetime]]) -> str:
     for start, end in ranges:
         start_ = start.strftime('%Y-%m-%d %H:%M:%S')
         end_ = end.strftime('%Y-%m-%d %H:%M:%S')
-        conditions.append(
-            f"old_data.hour BETWEEN TIMESTAMP '{start_}'" 
-            f" AND TIMESTAMP '{end_}'"
-        )
-    
-    return f"({' OR '.join(conditions)})"
+        conditions.append(f"old_data.hour BETWEEN TIMESTAMP '{start_}' AND TIMESTAMP '{end_}'")
+
+    return f'({" OR ".join(conditions)})'
 
 
 def run_cdf_marts(
@@ -219,80 +208,87 @@ def run_cdf_marts(
     storage: S3Storage,
     input_path: str,
     marts: dict[str, CdfMartConfig],
-    checkpoint_key: str
+    checkpoint_key: str,
 ) -> None:
     target_version = get_delta_version(spark, input_path)
-    last_processed_version, _ = (
-        load_source_version(storage, checkpoint_key) or (None, {})
+    last_processed_version, _ = load_source_version(storage, checkpoint_key) or (
+        None,
+        {},
     )
 
     if last_processed_version is None:
-        silver_snapshot = spark.read.format('delta') \
-            .option('versionAsOf', target_version) \
-            .load(input_path)
+        silver_snapshot = (
+            spark.read.format('delta').option('versionAsOf', target_version).load(input_path)
+        )
 
         for name, mart in marts.items():
-            logging.info(f'backfilling mart: {name}')
+            logger.info(f'backfilling mart: {name}')
 
             mart_df = mart.backfill_function(silver_snapshot)
-            mart_df.write.format('delta') \
-                .option('overwriteSchema', 'true') \
-                .mode('overwrite') \
-                .save(mart.output_path)
+            mart_df.write.format('delta').option('overwriteSchema', 'true').mode('overwrite').save(
+                mart.output_path
+            )
 
         save_source_version(storage, checkpoint_key, target_version)
         return
 
     if last_processed_version == target_version:
-        logging.info(f'source version unchanged; skipping')
+        logger.info('source version unchanged; skipping')
         return
 
     if last_processed_version > target_version:
         message = (
-            f'checkpoint version {last_processed_version} '
-            f'exceeds source version {target_version}'
+            f'checkpoint version {last_processed_version} exceeds source version {target_version}'
         )
-        logging.error(message)
+        logger.error(message)
         raise ValueError(message)
 
-    silver_cdf = spark.read.format('delta') \
-        .option('readChangeFeed', 'true') \
-        .option('startingVersion', last_processed_version + 1) \
-        .option('endingVersion', target_version) \
+    silver_cdf = (
+        spark.read.format('delta')
+        .option('readChangeFeed', 'true')
+        .option('startingVersion', last_processed_version + 1)
+        .option('endingVersion', target_version)
         .load(input_path)
+    )
 
     hour_ranges = get_affected_hour_ranges(silver_cdf)
 
     if not hour_ranges:
-        logging.info(
-            f'no cdf events in versions '
-            f'{last_processed_version + 1}-{target_version}; skipping marts'
+        logger.info(
+            'no cdf events in versions %d-%d; skipping marts',
+            last_processed_version + 1,
+            target_version,
         )
         save_source_version(storage, checkpoint_key, target_version)
-        return None
+        return
 
-    logging.info(f'affected hour ranges: {hour_ranges}')
+    logger.info('affected hour ranges: %s', hour_ranges)
 
-    silver_snapshot = spark.read.format('delta') \
-        .option('versionAsOf', target_version) \
-        .load(input_path) \
+    silver_snapshot = (
+        spark.read.format('delta')
+        .option('versionAsOf', target_version)
+        .load(input_path)
         .filter(build_snapshot_predicate(hour_ranges))
+    )
 
     merge_predicate = build_merge_predicate(hour_ranges)
 
     for name, mart in marts.items():
-        logging.info(f'processing mart <{name}>')
+        logger.info('processing mart <%s>', name)
 
         start = time.perf_counter()
         merge_cdf_mart(
-            spark, 
-            silver_cdf, 
+            spark,
+            silver_cdf,
             silver_snapshot,
             mart.output_path,
             mart.aggregation_function,
-            f'{mart.merge_condition} AND {merge_predicate}'
+            f'{mart.merge_condition} AND {merge_predicate}',
         )
-        logging.info(f'<{name}> calculation completed in '
-                     f'{time.perf_counter() - start:.2f} seconds')
+        logger.info(
+            '<%s> calculation completed in %.2f seconds',
+            name,
+            time.perf_counter() - start,
+        )
 
     save_source_version(storage, checkpoint_key, target_version)

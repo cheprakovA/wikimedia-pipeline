@@ -1,27 +1,26 @@
-from ast import literal_eval
-from datetime import datetime, timedelta, timezone
 import json
 import logging
 import time
+from ast import literal_eval
+from datetime import UTC, datetime, timedelta
 
 from delta import DeltaTable
 from pyspark.sql import SparkSession, Window
 from pyspark.sql.functions import col, date_trunc, desc, expr, lit, row_number
 from pyspark.sql.streaming.query import StreamingQuery
 
-from src.s3_storage import S3Storage
-from src.manifest import load_manifest, get_delta_version
 from src.checkpoins import get_latest_committed_batch_id
+from src.manifest import get_delta_version, load_manifest
+from src.s3_storage import S3Storage
+
+logger = logging.getLogger(__name__)
 
 
 def cleanup_raw_files(
-    storage: S3Storage, 
-    prefix: str, 
-    checkpoint_key: str,
-    retention_days: int = 7
+    storage: S3Storage, prefix: str, checkpoint_key: str, retention_days: int = 7
 ) -> int:
     deleted_count = 0
-    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
 
     processed_files = load_manifest(storage, checkpoint_key)
 
@@ -35,7 +34,7 @@ def cleanup_raw_files(
         if last_modified < cutoff:
             storage.delete_object(key)
             deleted_count += 1
-            logging.info(f'deleted file from storage: {key}')
+            logger.info(f'deleted file from storage: {key}')
 
     return deleted_count
 
@@ -45,29 +44,29 @@ def cleanup_delta_table(
     table_path: str,
     timestamp_column: str,
     watermark: datetime | None = None,
-    retention_days: int = 7
+    retention_days: int = 7,
 ) -> None:
     if retention_days <= 0:
         raise ValueError('retention_days must be positive')
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
 
     delta_table = DeltaTable.forPath(spark, table_path)
 
     condition = col(timestamp_column) < lit(cutoff)
 
     if watermark is not None:
-       condition = condition & (col('window.end') <= lit(watermark))
+        condition = condition & (col('window.end') <= lit(watermark))
 
     delta_table.delete(condition)
 
 
 def cleanup_hourly_changes(
     spark: SparkSession,
-    table_path: str, 
+    table_path: str,
     watermark: datetime,
     retention_days: int = 7,
-    history_size: int = 3
+    history_size: int = 3,
 ) -> None:
     if retention_days <= 0:
         raise ValueError('retention_days must be positive')
@@ -75,37 +74,29 @@ def cleanup_hourly_changes(
     if history_size <= 0:
         raise ValueError('history_size must be positive')
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
     window = Window.partitionBy('wiki').orderBy(desc('window.start'))
 
-    del_set = spark.read \
-        .format('delta') \
-        .load(table_path) \
-        .where(col('window.start') < cutoff) \
-        .withColumn('rn', row_number().over(window)) \
-        .where(col('rn') > history_size) \
-        .where(col('window.end') <= watermark) \
-
-    
+    del_set = (
+        spark.read.format('delta')
+        .load(table_path)
+        .where(col('window.start') < cutoff)
+        .withColumn('rn', row_number().over(window))
+        .where(col('rn') > history_size)
+        .where(col('window.end') <= watermark)
+    )
     delta_table = DeltaTable.forPath(spark, table_path)
 
-    delta_table.alias('old_data') \
-        .merge(
-            del_set.alias('new_data'),
-            'old_data.wiki = new_data.wiki AND '
-            'old_data.window.start = new_data.window.start'
-        ) \
-        .whenMatchedDelete() \
-        .execute()
+    delta_table.alias('old_data').merge(
+        del_set.alias('new_data'),
+        'old_data.wiki = new_data.wiki AND old_data.window.start = new_data.window.start',
+    ).whenMatchedDelete().execute()
 
-    logging.info(f'deleted < {cutoff} from table {table_path}')
+    logger.info(f'deleted < {cutoff} from table {table_path}')
 
 
 def is_source_fully_consumed(
-    spark: SparkSession,
-    query: StreamingQuery,
-    source_path: str,
-    checkpoint_path: str
+    spark: SparkSession, query: StreamingQuery, source_path: str, checkpoint_path: str
 ) -> bool:
     progress = query.lastProgress or {}
     sources = progress.get('sources', [])
@@ -122,23 +113,20 @@ def is_source_fully_consumed(
     hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
     jvm = spark.sparkContext._jvm
 
-    commit_path = jvm.org.apache.hadoop.fs.Path(
-        f'{checkpoint_path}/commits/{batch_id}'
-    )
+    commit_path = jvm.org.apache.hadoop.fs.Path(f'{checkpoint_path}/commits/{batch_id}')
 
     fs = commit_path.getFileSystem(hadoop_conf)
     is_committed = fs.exists(commit_path)
 
-    source_id = DeltaTable.forPath(spark, source_path) \
-        .detail().select('id').first()[0]
-    
+    source_id = DeltaTable.forPath(spark, source_path).detail().select('id').first()[0]
+
     source_version = get_delta_version(spark, source_path)
 
     is_consumed = (
         not end_offset['isStartingVersion']
-            and end_offset['reservoirVersion'] > source_version
-            and end_offset['reservoirId'] == source_id
-            and is_committed
+        and end_offset['reservoirVersion'] > source_version
+        and end_offset['reservoirId'] == source_id
+        and is_committed
     )
 
     return is_consumed
@@ -149,42 +137,31 @@ def cleanup_silver_table(
     table_path: str,
     timestamp_column: str,
     min_watermark: datetime,
-    retention_days: int = 7
+    retention_days: int = 7,
 ) -> None:
     if retention_days <= 0:
         raise ValueError('retention_days must be positive')
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
-    window_end = \
-        date_trunc('hour', col(timestamp_column)) + \
-        expr('INTERVAL 1 HOUR')
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    window_end = date_trunc('hour', col(timestamp_column)) + expr('INTERVAL 1 HOUR')
 
-    condition = (
-        (col(timestamp_column) < lit(cutoff)) 
-        & (window_end <= lit(min_watermark))
-    )
-    
+    condition = (col(timestamp_column) < lit(cutoff)) & (window_end <= lit(min_watermark))
+
     delta_table = DeltaTable.forPath(spark, table_path)
     delta_table.delete(condition)
 
 
-def vacuum_delta_table(
-    spark: SparkSession,
-    table_path: str
-) -> None:
+def vacuum_delta_table(spark: SparkSession, table_path: str) -> None:
     if not DeltaTable.isDeltaTable(spark, table_path):
         raise ValueError(f'{table_path} is not a Delta table')
-    
+
     delta_table = DeltaTable.forPath(spark, table_path)
     delta_table.vacuum()
 
-    logging.info(f'vacuum completed for {table_path}')
+    logger.info(f'vacuum completed for {table_path}')
 
 
-def get_last_committed_batch_id(
-    spark: SparkSession,
-    checkpoint_path: str
-) -> int | None:
+def get_last_committed_batch_id(spark: SparkSession, checkpoint_path: str) -> int | None:
     hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
     jvm = spark.sparkContext._jvm
 
@@ -206,10 +183,7 @@ def get_last_committed_batch_id(
     return max(batch_ids) if batch_ids else None
 
 
-def read_committed_offset(
-    spark: SparkSession,
-    checkpoint_path: str
-) -> str | None:
+def read_committed_offset(spark: SparkSession, checkpoint_path: str) -> str | None:
     hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
     jvm = spark.sparkContext._jvm
 
@@ -218,9 +192,7 @@ def read_committed_offset(
     if batch_id is None:
         return None
 
-    offset_path = jvm.org.apache.hadoop.fs.Path(
-        f'{checkpoint_path}/offsets/{batch_id}'
-    )
+    offset_path = jvm.org.apache.hadoop.fs.Path(f'{checkpoint_path}/offsets/{batch_id}')
 
     fs = offset_path.getFileSystem(hadoop_conf)
 
@@ -230,9 +202,7 @@ def read_committed_offset(
     stream = fs.open(offset_path)
 
     try:
-        offset_str = jvm.org.apache.commons.io.IOUtils.toString(
-            stream, 'UTF-8'
-        ).strip()
+        offset_str = jvm.org.apache.commons.io.IOUtils.toString(stream, 'UTF-8').strip()
     finally:
         stream.close()
 
@@ -253,7 +223,7 @@ def is_checkpoint_fully_consumed(
     spark: SparkSession,
     source_path: str,
     checkpoint_path: str,
-    skip_change_commits: bool = False
+    skip_change_commits: bool = False,
 ) -> bool:
     start = time.monotonic()
     offset_str = read_committed_offset(spark, checkpoint_path)
@@ -263,29 +233,22 @@ def is_checkpoint_fully_consumed(
 
     offset_data = parse_delta_offset(offset_str)
 
-    source_id = DeltaTable.forPath(spark, source_path) \
-            .detail().select('id').first()[0]
-        
+    source_id = DeltaTable.forPath(spark, source_path).detail().select('id').first()[0]
+
     source_version = get_delta_version(spark, source_path)
 
-    if (
-        offset_data['isStartingVersion']
-        or offset_data['reservoirId'] != source_id
-    ):
+    if offset_data['isStartingVersion'] or offset_data['reservoirId'] != source_id:
         return False
 
     if skip_change_commits:
         is_consumed = all(
             is_delete_only_commit(spark, source_path, version)
-            for version in range(
-                offset_data['reservoirVersion'],
-                source_version + 1
-            )
+            for version in range(offset_data['reservoirVersion'], source_version + 1)
         )
     else:
         is_consumed = offset_data['reservoirVersion'] > source_version
 
-    logging.info(
+    logger.info(
         'checkpoint: %s <reservoirVersion=%s, source_version=%s, '
         'isStartingVersion=%s, id_matches=%s, consumed=%s>',
         checkpoint_path,
@@ -293,27 +256,20 @@ def is_checkpoint_fully_consumed(
         source_version,
         offset_data['isStartingVersion'],
         offset_data['reservoirId'] == source_id,
-        is_consumed
+        is_consumed,
     )
-    logging.info(f'checkpoint {checkpoint_path} validated in '
-                 f'{time.monotonic() - start:.2f} seconds')
+    logger.info(f'checkpoint {checkpoint_path} validated in {time.monotonic() - start:.2f} seconds')
 
     return is_consumed
 
 
-def is_delete_only_commit(
-    spark: SparkSession,
-    source_path: str,
-    version: int
-) -> bool:
+def is_delete_only_commit(spark: SparkSession, source_path: str, version: int) -> bool:
     has_remove = False
 
     hadoop_conf = spark.sparkContext._jsc.hadoopConfiguration()
     jvm = spark.sparkContext._jvm
 
-    delta_log = jvm.org.apache.hadoop.fs.Path(
-        f'{source_path}/_delta_log/{version:020d}.json'
-    )
+    delta_log = jvm.org.apache.hadoop.fs.Path(f'{source_path}/_delta_log/{version:020d}.json')
 
     fs = delta_log.getFileSystem(hadoop_conf)
 
@@ -323,9 +279,7 @@ def is_delete_only_commit(
     stream = fs.open(delta_log)
 
     try:
-        commit_str = jvm.org.apache.commons.io.IOUtils.toString(
-            stream, 'UTF-8'
-        ).strip()
+        commit_str = jvm.org.apache.commons.io.IOUtils.toString(stream, 'UTF-8').strip()
 
         for line in commit_str.splitlines():
             action = json.loads(line)
@@ -333,10 +287,7 @@ def is_delete_only_commit(
             if set(action) == {'commitInfo'}:
                 continue
 
-            if (
-                set(action) == {'remove'}
-                and action['remove'].get('dataChange') is True
-            ):
+            if set(action) == {'remove'} and action['remove'].get('dataChange') is True:
                 has_remove = True
             else:
                 return False
@@ -346,13 +297,8 @@ def is_delete_only_commit(
     return has_remove
 
 
-def read_committed_watermark(
-    storage: S3Storage, 
-    checkpoint_key: str
-) -> datetime | None:
-    max_batch_id = get_latest_committed_batch_id(
-        storage, checkpoint_key
-    )
+def read_committed_watermark(storage: S3Storage, checkpoint_key: str) -> datetime | None:
+    max_batch_id = get_latest_committed_batch_id(storage, checkpoint_key)
 
     if max_batch_id is None:
         return None
@@ -365,13 +311,15 @@ def read_committed_watermark(
         ms = latest_commit.get('nextBatchWatermarkMs')
 
         if ms is not None and ms > 0:
-            watermark = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+            watermark = datetime.fromtimestamp(ms / 1000, tz=UTC)
 
-            logging.info(
+            logger.info(
                 'checkpoint %s <batch_id=%s, watermark=%s>',
-                checkpoint_key, max_batch_id, watermark.isoformat()
+                checkpoint_key,
+                max_batch_id,
+                watermark.isoformat(),
             )
 
             return watermark
-    
+
     return None

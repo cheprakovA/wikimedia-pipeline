@@ -1,34 +1,31 @@
 import logging
 
-from src.streaming_collector import collect
-from src.s3_storage import create_s3_client, S3Storage
 from src.config import (
-    S3_BUCKET,  
     COLLECTOR_MAX_EVENTS_PER_SECOND,
-    STREAMING_COLLECTOR_CHECKPOINT_KEY
+    S3_BUCKET,
+    STREAMING_COLLECTOR_CHECKPOINT_KEY,
 )
+from src.logging_config import configure_logging
+from src.s3_storage import S3Storage, create_s3_client
+from src.streaming_collector import collect
 
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s %(levelname)s %(name)s %(message)s'
-)
+logger = logging.getLogger(__name__)
 
 
 def run():
     client = create_s3_client()
     storage = S3Storage(client, S3_BUCKET)
-
-    logging.info(f'starting continuous event collection')
+    logger.info('starting continuous event collection')
 
     events_collected = collect(
-        storage=storage, 
+        storage=storage,
         checkpoint_key=STREAMING_COLLECTOR_CHECKPOINT_KEY,
-        max_events_per_second=COLLECTOR_MAX_EVENTS_PER_SECOND
+        max_events_per_second=COLLECTOR_MAX_EVENTS_PER_SECOND,
     )
 
-    logging.info(f'collected {events_collected} events')
+    logger.info(f'collected {events_collected} events')
 
 
 if __name__ == '__main__':
+    configure_logging()
     run()

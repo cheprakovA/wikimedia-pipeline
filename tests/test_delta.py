@@ -1,26 +1,22 @@
-from datetime import datetime, timezone
-from pathlib import Path
 import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
 
 from delta.tables import DeltaTable
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import sum
 
-from unittest.mock import patch
-
-from src.s3_storage import S3Storage
 from src.bronze_to_silver import run_pipeline as bts_pipeline
-from src.silver_to_gold import run_pipeline as stg_pipeline
 from src.manifest import load_source_version
+from src.s3_storage import S3Storage
+from src.silver_to_gold import run_pipeline as stg_pipeline
 
 
 def test_delta_write_read(spark: SparkSession, tmp_path: Path):
     path = str(tmp_path / 'delta_table')
 
-    df = spark.createDataFrame(
-        [('enwiki', 1), ('ruwiki', 2)],
-        ['wiki', 'id']
-    )
+    df = spark.createDataFrame([('enwiki', 1), ('ruwiki', 2)], ['wiki', 'id'])
 
     df.write.format('delta').mode('overwrite').save(path)
 
@@ -33,19 +29,11 @@ def test_delta_write_read(spark: SparkSession, tmp_path: Path):
 def test_read_versions(spark: SparkSession, tmp_path: Path):
     path = str(tmp_path / 'delta_table')
 
-    df = spark.createDataFrame(
-        [('enwiki', 1), ('ruwiki', 2)],
-        ['wiki', 'id']
-    )
-    
+    df = spark.createDataFrame([('enwiki', 1), ('ruwiki', 2)], ['wiki', 'id'])
+
     df.write.format('delta').mode('overwrite').save(path)
 
-    df = df.union(
-        spark.createDataFrame(
-            [('frwiki', 3), ('dewiki', 4)], 
-            ['wiki', 'id']
-        )
-    )
+    df = df.union(spark.createDataFrame([('frwiki', 3), ('dewiki', 4)], ['wiki', 'id']))
 
     df.write.format('delta').mode('overwrite').save(path)
 
@@ -59,8 +47,9 @@ def test_read_versions(spark: SparkSession, tmp_path: Path):
     assert v1.count() == 4
 
 
-def test_no_new_files(storage: S3Storage, spark: SparkSession, 
-                      test_prefix: str, test_key: str, tmp_path: Path):
+def test_no_new_files(
+    storage: S3Storage, spark: SparkSession, test_prefix: str, test_key: str, tmp_path: Path
+):
     input_path = tmp_path / 'event_test.jsonl'
     output_path = str(tmp_path / 'silver')
 
@@ -82,8 +71,7 @@ def test_no_new_files(storage: S3Storage, spark: SparkSession,
 
 
 def test_gold_skipped_when_version_unchanged(
-    storage: S3Storage, spark: SparkSession, 
-    tmp_path: Path, test_key: str, silver_path: str
+    storage: S3Storage, spark: SparkSession, tmp_path: Path, test_key: str, silver_path: str
 ):
     output_dir = str(tmp_path / 'gold')
 
@@ -98,8 +86,7 @@ def test_gold_skipped_when_version_unchanged(
 
 
 def test_gold_recalculated_when_version_changed(
-    storage: S3Storage, spark: SparkSession, 
-    tmp_path: Path, test_key: str, silver_path: str
+    storage: S3Storage, spark: SparkSession, tmp_path: Path, test_key: str, silver_path: str
 ):
     output_dir = str(tmp_path / 'gold')
 
@@ -107,9 +94,10 @@ def test_gold_recalculated_when_version_changed(
 
     assert load_source_version(storage, test_key) == (0, {})
 
-    tmp_df = spark.createDataFrame([
-        ('enwiki', 5, datetime(2026, 11, 23, 22, 5, tzinfo=timezone.utc), 'Java', 'edit', True)
-    ], ['wiki', 'id', 'event_timestamp', 'title', 'type', 'bot'])
+    tmp_df = spark.createDataFrame(
+        [('enwiki', 5, datetime(2026, 11, 23, 22, 5, tzinfo=UTC), 'Java', 'edit', True)],
+        ['wiki', 'id', 'event_timestamp', 'title', 'type', 'bot'],
+    )
 
     tmp_df.write.format('delta').mode('append').save(str(silver_path))
 
@@ -117,17 +105,14 @@ def test_gold_recalculated_when_version_changed(
 
     assert load_source_version(storage, test_key) == (1, {})
 
-    hourly_df = spark.read.format('delta').load(
-        output_dir.rstrip('/') + '/hourly_changes'
-    )
+    hourly_df = spark.read.format('delta').load(output_dir.rstrip('/') + '/hourly_changes')
     total = hourly_df.agg(sum('event_count')).first()[0]
 
     assert total == 5
 
 
 def test_gold_recalculated_when_mart_missing(
-    storage: S3Storage, spark: SparkSession, 
-    tmp_path: Path, test_key: str, silver_path: str
+    storage: S3Storage, spark: SparkSession, tmp_path: Path, test_key: str, silver_path: str
 ):
     output_dir = str(tmp_path / 'gold')
 

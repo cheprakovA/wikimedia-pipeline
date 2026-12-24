@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from airflow.sdk import dag, task
 
@@ -13,11 +13,6 @@ def print_console_message_second():
     print('Second hello from Airflow')
 
 
-@dag(
-    dag_id='smoke_test',
-    start_date=datetime(2021, 1, 1), 
-    schedule=None,
-    catchup=False
-)
+@dag(dag_id='smoke_test', start_date=datetime(2021, 1, 1, tzinfo=UTC), schedule=None, catchup=False)
 def generate_dag():
     print_console_message_first() >> print_console_message_second()

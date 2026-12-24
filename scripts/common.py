@@ -1,7 +1,8 @@
 from contextlib import contextmanager
-from src.spark_session import create_spark_session
-from src.s3_storage import create_s3_client, S3Storage
+
 from src.config import S3_BUCKET
+from src.s3_storage import S3Storage, create_s3_client
+from src.spark_session import create_spark_session
 
 
 @contextmanager

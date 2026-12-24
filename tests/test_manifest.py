@@ -1,9 +1,9 @@
 import json
-import pytest
-from pathlib import Path
 
-from src.s3_storage import S3Storage
+import pytest
+
 from src.manifest import load_manifest, save_manifest
+from src.s3_storage import S3Storage
 
 
 def test_missing_manifest(storage: S3Storage, test_key: str):
@@ -22,16 +22,12 @@ def test_overwrite_manifest(storage: S3Storage, test_key: str):
     save_manifest(storage, test_key, {'1', '2', '3'})
 
     processed_files = load_manifest(storage, test_key)
-    
+
     assert processed_files == {'1', '2', '3'}
 
 
 def test_corrupted_manifest(storage: S3Storage, test_key: str):
-    storage.client.put_object(
-        Bucket=storage.bucket,
-        Key=test_key,
-        Body=b'invalid json'
-    )
+    storage.client.put_object(Bucket=storage.bucket, Key=test_key, Body=b'invalid json')
 
     with pytest.raises(json.JSONDecodeError):
         load_manifest(storage, test_key)
@@ -40,6 +36,4 @@ def test_corrupted_manifest(storage: S3Storage, test_key: str):
 def test_manifest_sorted(storage: S3Storage, test_key: str):
     save_manifest(storage, test_key, {'3', '1', '2'})
 
-    assert storage.read_json(test_key) == {
-        'processed_files': ['1', '2', '3']
-    }
+    assert storage.read_json(test_key) == {'processed_files': ['1', '2', '3']}

@@ -1,13 +1,25 @@
-from src.config import SILVER_STREAMING_DATA_S3_PATH, SILVER_GOLD_CDF_CHECKPOINT_KEY
+from scripts.common import assert_same_rows, require, resources
+from src.config import SILVER_GOLD_CDF_CHECKPOINT_KEY, SILVER_STREAMING_DATA_S3_PATH
 from src.manifest import get_delta_version, load_source_version
-from src.streaming_silver_to_gold import get_affected_hour_ranges, build_snapshot_predicate
-from src.transformations import hourly_changes_cdf, hourly_bot_activity_cdf, page_edit_counts_cdf
-from scripts.common import resources, read_delta, assert_same_rows, require
+from src.streaming_silver_to_gold import (
+    build_snapshot_predicate,
+    get_affected_hour_ranges,
+)
+from src.transformations import (
+    hourly_bot_activity_cdf,
+    hourly_changes_cdf,
+    page_edit_counts_cdf,
+)
 
 
 def read_cdf(spark, path, start, end):
-    return spark.read.format('delta').option('readChangeFeed', 'true').option(
-        'startingVersion', start).option('endingVersion', end).load(path)
+    return (
+        spark.read.format('delta')
+        .option('readChangeFeed', 'true')
+        .option('startingVersion', start)
+        .option('endingVersion', end)
+        .load(path)
+    )
 
 
 def pending_cdf(spark, storage):
@@ -33,7 +45,9 @@ def main():
         if cdf is None:
             print('no pending cdf versions')
         else:
-            cdf.groupBy('_commit_version', '_change_type').count().orderBy('_commit_version').show(truncate=False)
+            cdf.groupBy('_commit_version', '_change_type').count().orderBy('_commit_version').show(
+                truncate=False
+            )
             print(f'affected hour ranges: {get_affected_hour_ranges(cdf)}')
 
 

@@ -2,7 +2,9 @@ import json
 import logging
 import socket
 
-from confluent_kafka import Producer, Consumer
+from confluent_kafka import Consumer, Producer
+
+logger = logging.getLogger(__name__)
 
 
 def create_kafka_producer(bootstrap_servers: str) -> Producer:
@@ -10,7 +12,7 @@ def create_kafka_producer(bootstrap_servers: str) -> Producer:
         'bootstrap.servers': bootstrap_servers,
         'client.id': socket.gethostname(),
         'enable.idempotence': True,
-        "message.timeout.ms": 5000,
+        'message.timeout.ms': 5000,
         'acks': 'all',
     }
     return Producer(conf)
@@ -20,7 +22,7 @@ def create_kafka_consumer(bootstrap_servers: str) -> Consumer:
     conf = {
         'bootstrap.servers': bootstrap_servers,
         'group.id': 'kafka-monitoring',
-        'enable.auto.commit': False
+        'enable.auto.commit': False,
     }
     return Consumer(conf)
 
@@ -35,8 +37,7 @@ class KafkaEventProducer:
         key = event.get('wiki')
         callback = self._on_delivery
 
-        self.producer.produce(self.topic, value=json.dumps(event), 
-                              key=key, callback=callback)
+        self.producer.produce(self.topic, value=json.dumps(event), key=key, callback=callback)
 
         self.producer.poll(0)
 
@@ -44,11 +45,13 @@ class KafkaEventProducer:
         remaining = self.producer.flush(timeout=10)
 
         if remaining > 0 or self.delivery_errors:
-            raise RuntimeError(f"{remaining} messages not delivered")
+            raise RuntimeError(f'{remaining} messages not delivered')
 
     def _on_delivery(self, err, msg) -> None:
         if err is not None:
             self.delivery_errors.append((msg, err))
-            logging.error(f'failed to deliver message: {msg}: {err}')
+            logger.error(f'failed to deliver message: {msg}: {err}')
         else:
-            logging.debug(f'message produced with partition {msg.partition()}; offset {msg.offset()}')
+            logger.debug(
+                f'message produced with partition {msg.partition()}; offset {msg.offset()}'
+            )

@@ -9,7 +9,7 @@ def get_latest_committed_batch_id(
     commits = storage.list_objects(prefix)
 
     max_batch_id = -1
-    
+
     for commit_path, _ in commits:
         commit_id = commit_path.removeprefix(prefix)
 

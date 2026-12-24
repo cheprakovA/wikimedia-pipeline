@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
 import json
+from collections.abc import Iterator
+from datetime import datetime
 from os import getenv
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING
 
 import boto3
 from botocore.config import Config
-
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -18,7 +17,7 @@ from src.config import S3_ENDPOINT
 
 
 def create_s3_client() -> S3Client:
-    s3: S3Client = boto3.client( 
+    s3: S3Client = boto3.client(
         's3',
         endpoint_url=S3_ENDPOINT,
         aws_access_key_id=getenv('AWS_ACCESS_KEY_ID'),
@@ -66,10 +65,10 @@ class S3Storage:
     def write_json(self, key: str, data: dict) -> None:
         content = json.dumps(data, indent=4)
         self.client.put_object(
-            Bucket=self.bucket, 
-            Key=key, 
+            Bucket=self.bucket,
+            Key=key,
             Body=content.encode('utf-8'),
-            ContentType='application/json'
+            ContentType='application/json',
         )
 
     def read_text(self, key: str) -> str | None:
@@ -80,4 +79,3 @@ class S3Storage:
         with response['Body'] as ft:
             content = ft.read().decode('utf-8')
         return content
-

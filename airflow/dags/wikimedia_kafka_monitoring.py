@@ -1,23 +1,20 @@
+from datetime import UTC, datetime, timedelta
 from os import getenv
-from datetime import datetime, timedelta
 
-from airflow.sdk import dag
 from airflow.providers.docker.operators.docker import DockerOperator
+from airflow.sdk import dag
 
 
 @dag(
     dag_id='wikimedia_kafka_monitoring',
-    start_date=datetime(2026, 12, 1),
+    start_date=datetime(2026, 12, 1, tzinfo=UTC),
     schedule='*/5 * * * *',
-    default_args={
-        'retries': 1,
-        'retry_delay': timedelta(minutes=1)
-    },
+    default_args={'retries': 1, 'retry_delay': timedelta(minutes=1)},
     max_active_runs=1,
-    catchup=False
+    catchup=False,
 )
 def run_monitoring():
-    monitoring = DockerOperator(
+    DockerOperator(
         image='wikimedia-pipeline:0.1',
         task_id='monitoring',
         command=['python', '-m', 'src.kafka_monitoring'],
