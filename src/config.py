@@ -48,8 +48,6 @@ KAFKA_TOPIC = getenv('KAFKA_TOPIC', 'wikimedia.recentchange')
 
 # ---------------- Collector ----------------
 
-COLLECTOR_MAX_EVENTS_PER_SECOND = get_positive_int('COLLECTOR_MAX_EVENTS_PER_SECOND', 100)
-
 COLLECTOR_CHECKPOINT_KEY = getenv('COLLECTOR_CHECKPOINT_KEY', 'checkpoints/collector.json')
 
 STREAMING_COLLECTOR_CHECKPOINT_KEY = getenv(

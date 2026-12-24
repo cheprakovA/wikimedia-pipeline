@@ -31,13 +31,10 @@ def save_checkpoint(
     logger.info('checkpoint saved: %s', last_event_id)
 
 
-def collect(storage: S3Storage, checkpoint_key: str, max_events_per_second: int = 100) -> int:
+def collect(storage: S3Storage, checkpoint_key: str) -> int:
     """
     Collects streaming data from Wikimedia and sends it to Kafka.
     """
-
-    if max_events_per_second <= 0:
-        raise ValueError('max_events_per_second must be positive')
 
     producer = create_kafka_producer(KAFKA_BOOTSTRAP_SERVERS)
     kafka_producer = KafkaEventProducer(producer, KAFKA_TOPIC)
@@ -79,9 +76,6 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events_per_second: int 
                 response.raise_for_status()
                 iter_response = response.iter_lines(decode_unicode=False, delimiter=b'\n')
 
-                rate_count = 0
-                started = time.monotonic()
-
                 for raw_line in iter_response:
                     line = raw_line.decode('utf-8').removesuffix('\r')
 
@@ -112,12 +106,6 @@ def collect(storage: S3Storage, checkpoint_key: str, max_events_per_second: int 
 
                         attempts = 0
                         count += 1
-                        rate_count += 1
-
-                        if rate_count >= max_events_per_second:
-                            time.sleep(max(0, 1 - (time.monotonic() - started)))
-                            started = time.monotonic()
-                            rate_count = 0
 
                     if not line:
                         pending_data = []

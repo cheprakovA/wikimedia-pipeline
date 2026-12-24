@@ -58,9 +58,31 @@ def table_timestamp_stats(df: DataFrame, column: str):
     )
 
 
+def bronze_lag_latest(bronze: DataFrame):
+    return (
+        bronze.filter(F.col('kafka_timestamp') >= F.now() - F.expr('INTERVAL 10 MINUTES'))
+        .withColumn(
+            'event_timestamp',
+            F.get_json_object('raw_json', '$.timestamp').cast('long'),
+        )
+        .withColumn(
+            'lag_seconds',
+            F.col('kafka_timestamp').cast('long') - F.col('event_timestamp'),
+        )
+        .withColumn('source_topic', F.get_json_object('raw_json', '$.meta.topic'))
+        .groupBy('source_topic')
+        .agg(
+            F.count('*').alias('events'),
+            F.median('lag_seconds').alias('median_lag'),
+            F.percentile_approx('lag_seconds', 0.95).alias('p95_lag'),
+            F.max('lag_seconds').alias('max_lag'),
+        )
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('check', choices=['quality', 'lag', 'stats', 'missing'])
+    parser.add_argument('check', choices=['quality', 'lag', 'lag-latest', 'stats', 'missing'])
     args = parser.parse_args()
 
     with resources() as (spark, _):
@@ -76,6 +98,8 @@ def main():
 
             if args.check == 'lag':
                 bronze_lag_stats(bronze).show(truncate=False)
+            elif args.check == 'lag-latest':
+                bronze_lag_latest(bronze).show(truncate=False)
             else:
                 # diagnostic only: backlog and retention can explain missing keys
                 missing_silver_keys(bronze, silver).show(30, truncate=False)

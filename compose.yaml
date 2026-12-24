@@ -14,11 +14,6 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      RAW_DATA_PREFIX: data/raw/
-      MANIFEST_KEY: checkpoints/bronze_to_silver.json
-      GOLD_CHECKPOINT_KEY: checkpoints/silver_to_gold.json
-      COLLECTOR_CHECKPOINT_KEY: checkpoints/collector.json
-      STREAMING_COLLECTOR_CHECKPOINT_KEY: checkpoints/streaming_collector.json
     
     volumes:
       - ./data:/app/data
