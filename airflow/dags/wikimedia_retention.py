@@ -26,10 +26,11 @@ def run_retention():
         auto_remove='success',
         network_mode='wikimedia-pipeline_default',
         environment={
+            'TZ': 'UTC',
             'S3_ENDPOINT': 'http://seaweedfs:8333',
             'SPARK_MASTER': 'local[4]',
             'SPARK_DRIVER_MEMORY': '4g',
-            'SPARK_SHUFFLE_PARTITIONS': '2',
+            'SPARK_SHUFFLE_PARTITIONS': '8',
             'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
             'SPARK_LOCAL_IP': '127.0.0.1',
         },

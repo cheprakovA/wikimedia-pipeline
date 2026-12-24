@@ -162,6 +162,7 @@ def test_paths(test_prefix: str) -> dict[str, str]:
         'hourly_changes': f'{base_path.removesuffix("/")}/hourly_changes',
         'hourly_bot_activity': f'{base_path.removesuffix("/")}/hourly_bot_activity',
         'page_edit_counts': f'{base_path.removesuffix("/")}/page_edit_counts',
+        'late_events': f'{base_path.removesuffix("/")}/late_events',
         'checkpoint_key': f'{test_prefix.removesuffix("/")}/checkpoint.json',
     }
 

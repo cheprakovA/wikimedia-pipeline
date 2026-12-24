@@ -10,10 +10,14 @@ from pyspark.sql.functions import col, date_trunc, desc, expr, lit, row_number
 from pyspark.sql.streaming.query import StreamingQuery
 
 from src.checkpoins import get_latest_committed_batch_id
-from src.manifest import get_delta_version, load_manifest
+from src.manifest import get_delta_version, load_manifest, load_source_version
 from src.s3_storage import S3Storage
 
 logger = logging.getLogger(__name__)
+
+
+class SilverVersionMismatchError(RuntimeError):
+    pass
 
 
 def cleanup_raw_files(
@@ -323,3 +327,60 @@ def read_committed_watermark(storage: S3Storage, checkpoint_key: str) -> datetim
             return watermark
 
     return None
+
+
+def apply_silver_retention(
+    spark: SparkSession,
+    storage: S3Storage,
+    silver_path: str,
+    checkpoint_key: str,
+    gold_paths: list[str],
+) -> None:
+    last_processed_version, params = load_source_version(storage, checkpoint_key) or (
+        None,
+        {},
+    )
+
+    if last_processed_version is None or not params.get('finalized_before'):
+        raise ValueError('missing source version or finalization boundary')
+
+    finalized_before = datetime.fromisoformat(params['finalized_before'])
+
+    if finalized_before.utcoffset() != timedelta(0):
+        raise ValueError('<finalized_before> not timezone-aware with zero utc offset')
+
+    if finalized_before.minute or finalized_before.second or finalized_before.microsecond:
+        raise ValueError('<finalized_before> not aligned to an hour')
+
+    silver_version = get_delta_version(spark, silver_path)
+
+    if silver_version > last_processed_version:
+        raise SilverVersionMismatchError(
+            f'silver version {silver_version} is ahead of checkpoint {last_processed_version}'
+        )
+
+    if silver_version < last_processed_version:
+        raise RuntimeError(
+            f'silver version {silver_version} is behind checkpoint {last_processed_version}'
+        )
+
+    if not gold_paths:
+        raise ValueError('gold paths must not be empty')
+
+    for gold_path in gold_paths:
+        if not DeltaTable.isDeltaTable(spark, gold_path):
+            raise RuntimeError(f'gold table is missing or invalid: {gold_path}')
+
+    silver = DeltaTable.forPath(spark, silver_path)
+    silver.delete(col('event_timestamp') < lit(finalized_before))
+
+
+def is_cdf_checkpoint_fully_consumed(
+    spark: SparkSession,
+    storage: S3Storage,
+    silver_path: str,
+    checkpoint_key: str,
+) -> bool:
+    last_processed_version, _ = load_source_version(storage, checkpoint_key) or (None, {})
+    silver_version = get_delta_version(spark, silver_path)
+    return last_processed_version == silver_version

@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from delta import DeltaTable
-from pyspark.sql import Column, DataFrame, SparkSession
-from pyspark.sql.functions import col, date_trunc, lit
+from pyspark.sql import Column, DataFrame, SparkSession, Window
+from pyspark.sql.functions import col, date_trunc, lit, row_number
 
 from src.manifest import get_delta_version, load_source_version, save_source_version
 from src.retention import is_source_fully_consumed
 from src.s3_storage import S3Storage
+from src.transformations import extract_late_events, split_cdf_by_finalization
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,61 @@ def run_pipeline(
     return datetime.fromisoformat(watermark), fully_consumed
 
 
+def calculate_finalized_before(
+    now: datetime,
+    previous_finalized_before: datetime | None,
+    retention_days: int = 7,
+) -> datetime:
+    if retention_days <= 0:
+        raise ValueError('<retention_days> should be positive number')
+
+    if now.utcoffset() != timedelta(0):
+        raise ValueError('<now> must be timezone-aware with zero utc offset')
+
+    border = now - timedelta(days=retention_days)
+    border = border.replace(microsecond=0, second=0, minute=0)
+
+    if previous_finalized_before is None:
+        return border
+
+    if previous_finalized_before.utcoffset() != timedelta(0):
+        raise ValueError('<previous_finalized_before> must be timezone-aware with zero utc offset')
+
+    if (
+        previous_finalized_before.minute
+        or previous_finalized_before.second
+        or previous_finalized_before.microsecond
+    ):
+        raise ValueError('<previous_finalized_before> must be aligned to an hour')
+
+    return max(border, previous_finalized_before)
+
+
+def merge_late_events(
+    spark: SparkSession,
+    late_events: DataFrame,
+    output_path: str,
+) -> None:
+    window = Window.partitionBy('wiki', 'id').orderBy('_commit_version')
+
+    late_events = (
+        late_events.withColumn('rn', row_number().over(window))
+        .filter(col('rn') == 1)
+        .drop(col('rn'))
+    )
+
+    if not DeltaTable.isDeltaTable(spark, output_path):
+        late_events.write.format('delta').option('overwriteSchema', 'true').mode('overwrite').save(
+            output_path
+        )
+        return
+
+    delta_table = DeltaTable.forPath(spark, output_path)
+    delta_table.alias('old_data').merge(
+        late_events.alias('new_data'), 'old_data.wiki = new_data.wiki AND old_data.id = new_data.id'
+    ).whenNotMatchedInsertAll().execute()
+
+
 def get_affected_hour_ranges(silver_cdf: DataFrame) -> list[tuple[datetime, datetime]]:
     changed_hours = (
         silver_cdf.select(date_trunc('hour', col('event_timestamp')).alias('hour'))
@@ -209,12 +265,19 @@ def run_cdf_marts(
     input_path: str,
     marts: dict[str, CdfMartConfig],
     checkpoint_key: str,
+    now: datetime,
+    late_events_output_path: str,
 ) -> None:
     target_version = get_delta_version(spark, input_path)
-    last_processed_version, _ = load_source_version(storage, checkpoint_key) or (
+    last_processed_version, params = load_source_version(storage, checkpoint_key) or (
         None,
         {},
     )
+    previous_finalized_before = params.get('finalized_before')
+
+    if previous_finalized_before is not None:
+        previous_finalized_before = datetime.fromisoformat(previous_finalized_before)
+    finalized_before = calculate_finalized_before(now, previous_finalized_before)
 
     if last_processed_version is None:
         silver_snapshot = (
@@ -229,11 +292,24 @@ def run_cdf_marts(
                 mart.output_path
             )
 
-        save_source_version(storage, checkpoint_key, target_version)
+        save_source_version(
+            storage, checkpoint_key, target_version, finalized_before=finalized_before.isoformat()
+        )
         return
+
+    for mart in marts.values():
+        if not DeltaTable.isDeltaTable(spark, mart.output_path):
+            raise RuntimeError(f'gold table is missing or invalid: {mart.output_path}')
 
     if last_processed_version == target_version:
         logger.info('source version unchanged; skipping')
+        if finalized_before != previous_finalized_before:
+            save_source_version(
+                storage,
+                checkpoint_key,
+                target_version,
+                finalized_before=finalized_before.isoformat(),
+            )
         return
 
     if last_processed_version > target_version:
@@ -251,15 +327,26 @@ def run_cdf_marts(
         .load(input_path)
     )
 
-    hour_ranges = get_affected_hour_ranges(silver_cdf)
+    if previous_finalized_before is None:
+        open_events = silver_cdf
+    else:
+        open_events, closed_events = split_cdf_by_finalization(
+            silver_cdf, previous_finalized_before
+        )
+        late_events = extract_late_events(closed_events)
+        merge_late_events(spark, late_events, late_events_output_path)
+
+    hour_ranges = get_affected_hour_ranges(open_events)
 
     if not hour_ranges:
         logger.info(
-            'no cdf events in versions %d-%d; skipping marts',
+            'no open cdf events in versions %d-%d; skipping marts',
             last_processed_version + 1,
             target_version,
         )
-        save_source_version(storage, checkpoint_key, target_version)
+        save_source_version(
+            storage, checkpoint_key, target_version, finalized_before=finalized_before.isoformat()
+        )
         return
 
     logger.info('affected hour ranges: %s', hour_ranges)
@@ -279,7 +366,7 @@ def run_cdf_marts(
         start = time.perf_counter()
         merge_cdf_mart(
             spark,
-            silver_cdf,
+            open_events,
             silver_snapshot,
             mart.output_path,
             mart.aggregation_function,
@@ -291,4 +378,6 @@ def run_cdf_marts(
             time.perf_counter() - start,
         )
 
-    save_source_version(storage, checkpoint_key, target_version)
+    save_source_version(
+        storage, checkpoint_key, target_version, finalized_before=finalized_before.isoformat()
+    )

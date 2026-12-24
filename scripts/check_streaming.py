@@ -1,5 +1,6 @@
 import argparse
 
+from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from scripts.common import read_delta, require, resources
@@ -8,25 +9,35 @@ from src.streaming_bronze_to_silver import BRONZE_SCHEMA
 from src.transformations import transform_bronze_to_silver
 
 
-def check_silver_quality(df):
+def check_silver_quality(df: DataFrame):
     invalid = F.lit(False)
+
     for name in ('wiki', 'id', 'title', 'type', 'event_timestamp'):
         invalid = invalid | F.col(name).isNull()
     for name in ('wiki', 'title', 'type'):
         invalid = invalid | (F.trim(F.col(name)) == '')
+
     require(df.filter(invalid).isEmpty(), 'invalid silver rows')
-    require(df.groupBy('wiki', 'id').count().filter('count > 1').isEmpty(), 'duplicate silver keys')
+    require(
+        df.groupBy('wiki', 'id').count().filter('count > 1').isEmpty(),
+        'duplicate silver keys',
+    )
 
 
-def missing_silver_keys(bronze, silver):
+def missing_silver_keys(bronze: DataFrame, silver: DataFrame):
     valid = transform_bronze_to_silver(
         bronze.select(F.from_json('raw_json', BRONZE_SCHEMA).alias('event')).select('event.*')
     )
-    return valid.select('wiki', 'id').join(silver.select('wiki', 'id'), ['wiki', 'id'], 'left_anti')
+    return valid.select('wiki', 'id').join(
+        silver.select('wiki', 'id'),
+        ['wiki', 'id'],
+        'left_anti',
+    )
 
 
-def bronze_lag_stats(bronze):
+def bronze_lag_stats(bronze: DataFrame):
     event_ts = F.get_json_object('raw_json', '$.timestamp').try_cast('long')
+
     return (
         bronze.withColumn('lag_seconds', F.col('kafka_timestamp').cast('long') - event_ts)
         .groupBy(F.get_json_object('raw_json', '$.meta.topic').alias('topic'))
@@ -39,9 +50,11 @@ def bronze_lag_stats(bronze):
     )
 
 
-def table_timestamp_stats(df, column):
+def table_timestamp_stats(df: DataFrame, column: str):
     return df.agg(
-        F.count('*').alias('rows'), F.min(column).alias('min_ts'), F.max(column).alias('max_ts')
+        F.count('*').alias('rows'),
+        F.min(column).alias('min_ts'),
+        F.max(column).alias('max_ts'),
     )
 
 
@@ -49,8 +62,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('check', choices=['quality', 'lag', 'stats', 'missing'])
     args = parser.parse_args()
+
     with resources() as (spark, _):
         silver = read_delta(spark, SILVER_STREAMING_DATA_S3_PATH)
+
         if args.check == 'quality':
             check_silver_quality(silver)
             print('silver quality passed')
@@ -58,6 +73,7 @@ def main():
             table_timestamp_stats(silver, 'event_timestamp').show(truncate=False)
         else:
             bronze = read_delta(spark, BRONZE_STREAMING_DATA_S3_PATH)
+
             if args.check == 'lag':
                 bronze_lag_stats(bronze).show(truncate=False)
             else:

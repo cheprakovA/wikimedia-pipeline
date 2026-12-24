@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 from pyspark.sql import DataFrame, Window
 from pyspark.sql.functions import (
     asc,
@@ -179,3 +181,23 @@ def detect_activity_spikes(hourly_changes_df: DataFrame, history_size: int = 3) 
     return hourly_changes_df.withColumn('avg_previous', avg('event_count').over(window)).withColumn(
         'is_spike', coalesce(col('event_count') > 2 * col('avg_previous'), lit(False))
     )
+
+
+def split_cdf_by_finalization(
+    silver_cdf: DataFrame,
+    finalized_before: datetime,
+) -> tuple[DataFrame, DataFrame]:
+    if finalized_before.utcoffset() != timedelta(0):
+        raise ValueError('finalized_before must be timezone-aware with zero utc offset')
+
+    if finalized_before.minute or finalized_before.second or finalized_before.microsecond:
+        raise ValueError('finalized_before must be aligned to an hour')
+
+    open_events = silver_cdf.filter(col('event_timestamp') >= finalized_before)
+    closed_events = silver_cdf.filter(col('event_timestamp') < finalized_before)
+
+    return open_events, closed_events
+
+
+def extract_late_events(closed_events: DataFrame) -> DataFrame:
+    return closed_events.filter(col('_change_type') == 'insert').drop('_change_type')

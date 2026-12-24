@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 
 batches = [
     [(i, '10:05') for i in range(1, 3)],
@@ -19,7 +19,7 @@ schema = """
 """
 
 
-def create_batch(spark: SparkSession, batch_id: int):
+def create_batch(spark: SparkSession, batch_id: int) -> DataFrame:
     rows = [
         (
             'enwiki',

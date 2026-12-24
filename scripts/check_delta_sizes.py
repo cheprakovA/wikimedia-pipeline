@@ -1,11 +1,12 @@
 import argparse
 
 from delta import DeltaTable
+from pyspark.sql import SparkSession
 
 from scripts.common import resources
 
 
-def table_details(spark, path):
+def table_details(spark: SparkSession, path: str):
     return DeltaTable.forPath(spark, path).detail().select('location', 'numFiles', 'sizeInBytes')
 
 

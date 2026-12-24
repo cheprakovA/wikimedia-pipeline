@@ -1,6 +1,9 @@
+from pyspark.sql import DataFrame, SparkSession
+
 from scripts.common import assert_same_rows, require, resources
 from src.config import SILVER_GOLD_CDF_CHECKPOINT_KEY, SILVER_STREAMING_DATA_S3_PATH
 from src.manifest import get_delta_version, load_source_version
+from src.s3_storage import S3Storage
 from src.streaming_silver_to_gold import (
     build_snapshot_predicate,
     get_affected_hour_ranges,
@@ -12,7 +15,7 @@ from src.transformations import (
 )
 
 
-def read_cdf(spark, path, start, end):
+def read_cdf(spark: SparkSession, path: str, start: int, end: int):
     return (
         spark.read.format('delta')
         .option('readChangeFeed', 'true')
@@ -22,7 +25,7 @@ def read_cdf(spark, path, start, end):
     )
 
 
-def pending_cdf(spark, storage):
+def pending_cdf(spark: SparkSession, storage: S3Storage):
     checkpoint = load_source_version(storage, SILVER_GOLD_CDF_CHECKPOINT_KEY)
     require(checkpoint is not None, 'missing cdf checkpoint')
     end = get_delta_version(spark, SILVER_STREAMING_DATA_S3_PATH)
@@ -32,7 +35,7 @@ def pending_cdf(spark, storage):
     return read_cdf(spark, SILVER_STREAMING_DATA_S3_PATH, checkpoint[0] + 1, end)
 
 
-def check_snapshot_predicate(cdf, snapshot):
+def check_snapshot_predicate(cdf: DataFrame, snapshot: DataFrame):
     ranges = get_affected_hour_ranges(cdf)
     filtered = snapshot.filter(build_snapshot_predicate(ranges))
     for transform in (hourly_changes_cdf, hourly_bot_activity_cdf, page_edit_counts_cdf):

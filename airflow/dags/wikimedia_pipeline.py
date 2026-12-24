@@ -21,11 +21,12 @@ GENERAL_CONFIGURATION = {
     'auto_remove': 'success',
     'network_mode': 'wikimedia-pipeline_default',
     'environment': {
+        'TZ': 'UTC',
         'S3_ENDPOINT': 'http://seaweedfs:8333',
         'KAFKA_BOOTSTRAP_SERVERS': 'kafka:29092',
         'SPARK_MASTER': 'local[4]',
         'SPARK_DRIVER_MEMORY': '4g',
-        'SPARK_SHUFFLE_PARTITIONS': '2',
+        'SPARK_SHUFFLE_PARTITIONS': '8',
         'SPARK_EVENT_LOG_DIR': 'file:///app/data/spark-events',
         'SPARK_LOCAL_IP': '127.0.0.1',
     },
@@ -89,12 +90,12 @@ def run_pipeline():
         **GENERAL_CONFIGURATION,
     )
 
-    # gold = DockerOperator(
-    #     task_id='gold',
-    #     command=['python', '-m', 'src.stages.gold_stage'],
-    #     do_xcom_push=False,
-    #     **GENERAL_CONFIGURATION
-    # )
+    gold = DockerOperator(
+        task_id='gold',
+        command=['python', '-m', 'src.stages.gold_stage'],
+        do_xcom_push=False,
+        **GENERAL_CONFIGURATION,
+    )
 
     stop_monitoring = BashOperator(
         task_id='stop_monitoring',
@@ -109,12 +110,13 @@ def run_pipeline():
         retries=0,
     )
 
-    start_monitoring >> bronze >> silver >> stop_monitoring
+    start_monitoring >> bronze >> silver >> gold >> stop_monitoring
 
     [
         start_monitoring,
         bronze,
         silver,
+        gold,
         stop_monitoring,
     ] >> watcher
 

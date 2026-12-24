@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import monotonically_increasing_id, to_timestamp
+from pyspark.sql.functions import col, monotonically_increasing_id, to_timestamp
 
 from src.bronze_to_silver import BRONZE_SCHEMA
 from src.transformations import (
@@ -9,9 +9,11 @@ from src.transformations import (
     aggregate_hourly_changes,
     aggregate_top_edited_pages,
     detect_activity_spikes,
+    extract_late_events,
     hourly_bot_activity_cdf,
     hourly_changes_cdf,
     page_edit_counts_cdf,
+    split_cdf_by_finalization,
     transform_bronze_to_silver,
 )
 
@@ -307,3 +309,49 @@ def test_page_edit_counts_cdf(spark: SparkSession):
 
     assert actual.exceptAll(expected).count() == 0
     assert expected.exceptAll(actual).count() == 0
+
+
+def test_split_cdf_by_finalization(spark: SparkSession):
+    finalized_before = datetime(2026, 12, 17, 10, tzinfo=UTC)
+    schema = 'id long, event_timestamp string'
+
+    df = spark.createDataFrame(
+        [
+            (1, '2026-12-17 09:59:59'),
+            (2, '2026-12-17 10:00:00'),
+            (3, '2026-12-17 10:00:01'),
+            (4, '2026-12-16 15:30:00'),
+        ],
+        schema,
+    ).withColumn('event_timestamp', to_timestamp(col('event_timestamp')))
+
+    open_events, closed_events = split_cdf_by_finalization(df, finalized_before)
+
+    assert sorted(row.id for row in open_events.select('id').collect()) == [2, 3]
+    assert sorted(row.id for row in closed_events.select('id').collect()) == [1, 4]
+
+
+def test_extract_late_events(spark: SparkSession):
+    df = spark.createDataFrame(
+        [
+            (1, 'enwiki', 'insert', 10, '2026-12-24 10:15:00'),
+            (2, 'enwiki', 'delete', 11, '2026-12-24 10:15:00'),
+            (3, 'dewiki', 'update_preimage', 12, '2026-12-24 10:15:00'),
+            (3, 'dewiki', 'update_postimage', 12, '2026-12-24 10:15:00'),
+            (4, 'dewiki', 'insert', 13, '2026-12-24 10:15:00'),
+        ],
+        'id long, wiki string, _change_type string, _commit_version long, _commit_timestamp string',
+    ).withColumn('_commit_timestamp', to_timestamp('_commit_timestamp'))
+
+    expected = spark.createDataFrame(
+        [
+            (1, 'enwiki', 10, '2026-12-24 10:15:00'),
+            (4, 'dewiki', 13, '2026-12-24 10:15:00'),
+        ],
+        'id long, wiki string, _commit_version long, _commit_timestamp string',
+    ).withColumn('_commit_timestamp', to_timestamp('_commit_timestamp'))
+
+    actual = extract_late_events(df)
+
+    assert actual.schema == expected.schema
+    assert actual.exceptAll(expected).count() + expected.exceptAll(actual).count() == 0

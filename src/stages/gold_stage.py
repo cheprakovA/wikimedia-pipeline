@@ -1,9 +1,11 @@
 import logging
 import time
+from datetime import UTC, datetime
 
 from src.config import (
     ACTIVITY_SPIKES_CDF_CHECKPOINT_KEY,
     GOLD_CDF_DATA_S3_PATH,
+    LATE_EVENTS_DATA_S3_PATH,
     S3_BUCKET,
     SILVER_GOLD_CDF_CHECKPOINT_KEY,
     SILVER_STREAMING_DATA_S3_PATH,
@@ -35,6 +37,8 @@ def run():
     start = time.perf_counter()
     spark = create_spark_session('WikimediaSilverGold')
     logger.info(f'spark configured in {time.perf_counter() - start:.2f} seconds')
+
+    now = datetime.now(UTC)
 
     try:
         client = create_s3_client()
@@ -74,6 +78,8 @@ def run():
             input_path=SILVER_STREAMING_DATA_S3_PATH,
             marts=cdf_marts,
             checkpoint_key=SILVER_GOLD_CDF_CHECKPOINT_KEY,
+            now=now,
+            late_events_output_path=LATE_EVENTS_DATA_S3_PATH,
         )
 
         logger.info(
